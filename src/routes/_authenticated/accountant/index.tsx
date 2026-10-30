@@ -566,7 +566,7 @@ function Recent() {
     <section className={CARD}>
       <h2 className="font-display text-lg font-bold">Recent activity</h2>
       <div className="mt-3 grid gap-6 md:grid-cols-2">
-        <div>
+        <div className="min-w-0">
           <Link
             to="/accountant/payments"
             className="text-sm font-medium underline-offset-2 hover:underline"
@@ -602,7 +602,7 @@ function Recent() {
             )}
           </div>
         </div>
-        <div>
+        <div className="min-w-0">
           <Link
             to="/accountant/journal"
             className="text-sm font-medium underline-offset-2 hover:underline"
@@ -621,10 +621,10 @@ function Recent() {
                 <Link
                   key={e.id}
                   to="/accountant/journal"
-                  className="flex items-center justify-between rounded-lg border p-2 text-sm hover:bg-accent"
+                  className="flex items-center justify-between gap-2 rounded-lg border p-2 text-sm hover:bg-accent"
                 >
-                  <span className="truncate">{e.description}</span>
-                  <span className="ml-2 shrink-0 text-muted-foreground">{e.entry_date}</span>
+                  <span className="line-clamp-2 min-w-0 break-words">{e.description}</span>
+                  <span className="shrink-0 text-muted-foreground">{e.entry_date}</span>
                 </Link>
               ))
             )}
