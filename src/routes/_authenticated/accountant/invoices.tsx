@@ -565,10 +565,13 @@ function InvoicesPage() {
           ) : (
             <div className="space-y-2">
               {visibleQuotations.map((q) => (
-                <div key={q.id} className="flex items-center justify-between rounded-lg border p-4">
-                  <div>
-                    <div className="flex items-center gap-2 font-medium">
-                      {q.project_title}
+                <div
+                  key={q.id}
+                  className="flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 font-medium">
+                      <span className="min-w-0 break-words">{q.project_title}</span>
                       {q.project_status !== "completed" && (
                         <Badge variant="outline" className="border-amber-500/50 text-amber-700">
                           Approved but not yet completed
@@ -585,12 +588,16 @@ function InvoicesPage() {
                       Total: {q.grand_total.toFixed(2)}
                     </div>
                   </div>
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 sm:shrink-0">
                     {renderFlagButton(q.id, q.project_title, {
                       flagged: q.do_not_invoice,
                       reason: q.do_not_invoice_reason,
                     })}
-                    <Button onClick={() => openCreateDialog(q)} disabled={q.do_not_invoice}>
+                    <Button
+                      className="flex-1 sm:flex-none"
+                      onClick={() => openCreateDialog(q)}
+                      disabled={q.do_not_invoice}
+                    >
                       Create invoice
                     </Button>
                   </div>
