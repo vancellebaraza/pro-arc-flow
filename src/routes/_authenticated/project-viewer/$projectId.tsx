@@ -140,6 +140,19 @@ function ProjectViewerDetail() {
     load();
   }, [load]);
 
+  // Redraw the progress bar when the tab is shown again (e.g. after an engineer saved a report).
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [load]);
+
   async function downloadWorksheet() {
     const { data: ws, error } = await supabase
       .from("worksheets")
