@@ -17,6 +17,9 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { getUserCached } from "@/lib/auth-cache";
+import { ProjectSearchBar, NoProjectsMatch } from "@/components/ProjectSearchBar";
+import { useProjectSearchParam } from "@/hooks/useProjectSearchParam";
+import { matchesProjectSearch } from "@/lib/projectSearch";
 
 interface Row {
   id: string;
@@ -44,6 +47,7 @@ interface Row {
   status: string;
   progress: string;
   progressSet: boolean;
+  clientName: string | null;
 }
 
 interface ArchivedProject {
@@ -86,7 +90,7 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
   const [statusFilter, setStatusFilter] = useState("all");
   const [progressFilter, setProgressFilter] = useState("all");
   const [commentFilter, setCommentFilter] = useState("");
-  const [projectSearch, setProjectSearch] = useState("");
+  const [projectSearch, setProjectSearch] = useProjectSearchParam();
   const [showCommentFilter, setShowCommentFilter] = useState(false);
   const [deletedProjectsOpen, setDeletedProjectsOpen] = useState(false);
   const [deletedProjects, setDeletedProjects] = useState<ArchivedProject[]>([]);
@@ -107,7 +111,7 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
     setLoading(true);
     const { data: projects } = await (supabase.from("projects") as any)
       .select(
-        "id,job_number,title,service,location,status,created_at,updated_at,work_comment,engineer_id,quotations(id,grand_total,created_at)",
+        "id,job_number,client_id,title,service,location,status,created_at,updated_at,work_comment,engineer_id,quotations(id,grand_total,created_at)",
       )
       .eq("archived", false)
       .order("created_at", { ascending: false });
@@ -115,7 +119,9 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
     const projectRows = (projects ?? []) as any[];
 
     const engineerIds = Array.from(
-      new Set(projectRows.map((project) => project.engineer_id).filter(Boolean)),
+      new Set(
+        projectRows.flatMap((project) => [project.engineer_id, project.client_id]).filter(Boolean),
+      ),
     ) as string[];
     const { data: engineerProfiles } = engineerIds.length
       ? await supabase.from("profiles").select("id,full_name").in("id", engineerIds)
@@ -235,6 +241,7 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
         jobNo: p.job_number ?? "—",
         date: p.created_at,
         engineer: p.engineer_id ? engineerNames[p.engineer_id] || null : null,
+        clientName: p.client_id ? engineerNames[p.client_id] || null : null,
         title: p.title,
         location: p.location ?? "—",
         quotedAmt,
@@ -443,7 +450,16 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
     const matchesStatus = statusFilter === "all" || r.status === statusFilter;
     const matchesProgress = progressFilter === "all" || r.progress === progressFilter;
     const matchesComment = r.comment.toLowerCase().includes(commentFilter.toLowerCase());
-    const matchesProjectName = r.title.toLowerCase().includes(projectSearch.trim().toLowerCase());
+    const matchesProjectName = matchesProjectSearch(
+      {
+        job_number: r.jobNo === "—" ? null : r.jobNo,
+        title: r.title,
+        client_name: r.clientName,
+        location: r.location === "—" ? null : r.location,
+        service: r.service,
+      },
+      projectSearch,
+    );
     return matchesStatus && matchesProgress && matchesComment && matchesProjectName;
   });
   const totals = displayedRows.reduce(
@@ -475,16 +491,16 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
 
   return (
     <section className="mt-5">
+      <ProjectSearchBar
+        className="mb-3 sm:max-w-md"
+        value={projectSearch}
+        onChange={setProjectSearch}
+        shown={displayedRows.length}
+        total={rows.length}
+      />
       <div className="flex items-center justify-between mb-3 gap-3 flex-wrap">
         <h2 className="font-display text-xl font-bold">Work Data Sheet</h2>
         <div className="flex flex-wrap items-center gap-2">
-          <Input
-            value={projectSearch}
-            onChange={(e) => setProjectSearch(e.target.value)}
-            placeholder="Search project name"
-            aria-label="Search projects by name"
-            className="h-9 w-full text-xs sm:w-48"
-          />
           <Button
             size="sm"
             variant="outline"
@@ -684,7 +700,7 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
             ) : displayedRows.length === 0 ? (
               <tr>
                 <td colSpan={22} className="p-6 text-center text-muted-foreground">
-                  No projects.
+                  {projectSearch.trim() ? "No projects match your search." : "No projects."}
                 </td>
               </tr>
             ) : (

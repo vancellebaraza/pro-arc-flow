@@ -5,15 +5,20 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { STATUS_LABEL, SERVICES } from "@/lib/services";
 import { ArrowRight, Plus } from "lucide-react";
+import { ProjectSearchBar, NoProjectsMatch } from "@/components/ProjectSearchBar";
+import { useProjectSearchParam } from "@/hooks/useProjectSearchParam";
+import { matchesProjectSearch, validateProjectSearch } from "@/lib/projectSearch";
 
 export const Route = createFileRoute(
   "/_authenticated/mini-admin/Admin/Clients/"
 )({
+  validateSearch: validateProjectSearch,
   component: ClientHome,
 });
 
 interface Project {
   id: string;
+  job_number: string | null;
   client_id: string;
   title: string;
  service: string;
@@ -29,7 +34,11 @@ interface Project {
 }
 
 function ClientHome() {
-  const [projects, setProjects] = useState<Project[]>([]);
+  const [allProjects, setProjects] = useState<Project[]>([]);
+  const [q, setQ] = useProjectSearchParam();
+  const projects = allProjects.filter((p) =>
+    matchesProjectSearch({ ...p, client_name: p.profiles?.full_name }, q),
+  );
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -40,7 +49,7 @@ function ClientHome() {
       const { data: projectsData, error: projectsError } = await supabase
         .from("projects")
         .select(
-          "id,client_id,title,service,status,location,created_at"
+          "id,job_number,client_id,title,service,status,location,created_at"
         )
         .eq("archived", false)
         .order("created_at", { ascending: false });
@@ -108,10 +117,20 @@ function ClientHome() {
         </Button>
       </div>
 
-      <div className="mt-5">
+      {allProjects.length > 0 && (
+        <ProjectSearchBar
+          className="mt-5"
+          value={q}
+          onChange={setQ}
+          shown={projects.length}
+          total={allProjects.length}
+        />
+      )}
+
+      <div className="mt-4">
         {loading ? (
           <p className="text-sm text-muted-foreground">Loading...</p>
-        ) : projects.length === 0 ? (
+        ) : allProjects.length === 0 ? (
           <div className="rounded-xl border bg-card p-6 text-center">
             <p className="text-muted-foreground">No projects yet.</p>
 
@@ -122,6 +141,8 @@ function ClientHome() {
               </Link>
             </Button>
           </div>
+        ) : projects.length === 0 ? (
+          <NoProjectsMatch onClear={() => setQ("")} />
         ) : (
           <ul className="divide-y rounded-xl border bg-card">
             {projects.map((p) => {
@@ -137,7 +158,7 @@ function ClientHome() {
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="text-sm text-muted-foreground">
-                          {svc?.label ?? p.service}
+                          {p.job_number ? `${p.job_number} · ` : ""}{svc?.label ?? p.service}
                         </span>
 
                         <span className="text-xs rounded-full bg-foreground/5 px-2 py-0.5">
