@@ -1,19 +1,24 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { StatusChip } from "@/components/ui/status-chip";
 import { SERVICES, statusColorClasses } from "@/lib/services";
-import { ArrowRight, Search } from "lucide-react";
-import { Input } from "@/components/ui/input";
+import { ArrowRight } from "lucide-react";
+import { ProjectSearchBar, NoProjectsMatch } from "@/components/ProjectSearchBar";
+import { useProjectSearchParam } from "@/hooks/useProjectSearchParam";
+import { matchesProjectSearch, validateProjectSearch } from "@/lib/projectSearch";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/_authenticated/engineer/")({
+  validateSearch: validateProjectSearch,
   component: EngineerHome,
 });
 
 interface Project {
   id: string;
+  job_number: string | null;
+  client_id: string;
+  client_name?: string | null;
   title: string;
   service: string;
   status: string;
@@ -26,7 +31,7 @@ interface Project {
 const NO_PROJECTS: Project[] = [];
 
 function EngineerHome() {
-  const [q, setQ] = useState("");
+  const [q, setQ] = useProjectSearchParam();
 
   // Cached list is shown straight away on return visits and always refreshed on mount.
   const { data: cachedProjects, isPending: loading } = useQuery<Project[]>({
@@ -37,11 +42,17 @@ function EngineerHome() {
       try {
         const { data: projectRows } = await supabase
           .from("projects")
-          .select("id,title,service,status,location,engineer_id,created_at,scheduled_date")
+          .select("id,job_number,client_id,title,service,status,location,engineer_id,created_at,scheduled_date")
           .eq("archived", false)
           .order("created_at", { ascending: false });
 
-        return (projectRows ?? []) as Project[];
+        const rows = (projectRows ?? []) as Project[];
+        const clientIds = [...new Set(rows.map((p) => p.client_id).filter(Boolean))];
+        const { data: clients } = clientIds.length
+          ? await supabase.from("profiles").select("id,full_name").in("id", clientIds)
+          : { data: [] as { id: string; full_name: string | null }[] };
+        const names = new Map((clients ?? []).map((c) => [c.id, c.full_name]));
+        return rows.map((p) => ({ ...p, client_name: names.get(p.client_id) ?? null }));
       } catch (error) {
         toast.error(error instanceof Error ? error.message : "Unable to load engineer dashboard");
         return [];
@@ -50,12 +61,7 @@ function EngineerHome() {
   });
   const projects = cachedProjects ?? NO_PROJECTS;
 
-  const filtered = projects.filter(
-    (p) =>
-      !q ||
-      p.title.toLowerCase().includes(q.toLowerCase()) ||
-      (p.location ?? "").toLowerCase().includes(q.toLowerCase()),
-  );
+  const filtered = projects.filter((p) => matchesProjectSearch(p, q));
 
   return (
     <div className="fade-in">
@@ -66,22 +72,27 @@ function EngineerHome() {
             Pick a project to open inspection, quotation, worksheet and more.
           </p>
         </div>
-        <div className="relative w-full max-w-xs">
-          <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search projects…"
-            className="pl-8"
-          />
-        </div>
       </div>
+
+        <ProjectSearchBar
+          className="mb-5"
+          value={q}
+          onChange={setQ}
+          shown={filtered.length}
+          total={projects.length}
+        />
 
       {loading ? (
         <p className="text-sm text-muted-foreground mb-5">Loading…</p>
       ) : filtered.length === 0 ? (
-        <div className="rounded-xl border bg-card p-6 text-center text-muted-foreground mb-5">
-          No projects found.
+        <div className="mb-5">
+          {projects.length === 0 ? (
+            <div className="rounded-xl border bg-card p-6 text-center text-muted-foreground">
+              No projects found.
+            </div>
+          ) : (
+            <NoProjectsMatch onClear={() => setQ("")} />
+          )}
         </div>
       ) : (
         <ul className="mb-5 grid gap-5 [grid-template-columns:repeat(auto-fill,minmax(min(380px,100%),1fr))]">
@@ -97,8 +108,8 @@ function EngineerHome() {
                 >
                   <div className={`absolute inset-y-0 left-0 w-[3px] ${colors.dot}`} />
                   <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                    <span className="shrink-0 text-[13px] font-medium uppercase tracking-wide text-muted-foreground">
-                      {svc?.label ?? p.service}
+                    <span className="min-w-0 break-words text-[13px] font-medium uppercase tracking-wide text-muted-foreground">
+                      {p.job_number ? `${p.job_number} · ` : ""}{svc?.label ?? p.service}
                     </span>
                     <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
                       <StatusChip status={p.status} />

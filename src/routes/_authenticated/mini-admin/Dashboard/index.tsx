@@ -25,8 +25,10 @@ import { FileDown, Check, Calendar, Trash2 } from "lucide-react";
 import DeleteProjectDialog from "@/components/DeleteProjectDialog";
 import GalleryManager from "@/components/GalleryManager";
 import { getRolesCached, getUserCached } from "@/lib/auth-cache";
+import { validateProjectSearch } from "@/lib/projectSearch";
 
 export const Route = createFileRoute("/_authenticated/mini-admin/Dashboard/")({
+  validateSearch: validateProjectSearch,
   component: AdminHome,
 });
 

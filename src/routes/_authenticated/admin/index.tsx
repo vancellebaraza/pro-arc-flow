@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { validateProjectSearch } from "@/lib/projectSearch";
 import { useEffect, useState, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -34,6 +35,7 @@ import DeleteProjectDialog from "@/components/DeleteProjectDialog";
 import { getRolesCached, getUserCached } from "@/lib/auth-cache";
 
 export const Route = createFileRoute("/_authenticated/admin/")({
+  validateSearch: validateProjectSearch,
   component: AdminHome,
 });
 

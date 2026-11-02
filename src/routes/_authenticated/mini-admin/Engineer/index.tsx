@@ -4,8 +4,11 @@ import { useEffect, useState, useCallback } from "react";
 import { addDays, addWeeks, format, startOfWeek, subWeeks } from "date-fns";
 import { supabase } from "@/integrations/supabase/client";
 import { SERVICES, STATUS_LABEL, statusColorClasses } from "@/lib/services";
-import { ArrowLeft, ArrowRight, Check, Plus, Search } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Plus } from "lucide-react";
 import { Input } from "@/components/ui/input";
+import { ProjectSearchBar, NoProjectsMatch } from "@/components/ProjectSearchBar";
+import { useProjectSearchParam } from "@/hooks/useProjectSearchParam";
+import { matchesProjectSearch, validateProjectSearch } from "@/lib/projectSearch";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
@@ -24,11 +27,15 @@ import type { ProgressCategory } from "@/lib/progress";
 import { getUserCached } from "@/lib/auth-cache";
 
 export const Route = createFileRoute("/_authenticated/mini-admin/Engineer/")({
+  validateSearch: validateProjectSearch,
   component: EngineerHome,
 });
 
 interface Project {
   id: string;
+  job_number: string | null;
+  client_id: string;
+  client_name?: string | null;
   title: string;
   service: string;
   status: string;
@@ -74,7 +81,7 @@ function EngineerHome() {
   const [form, setForm] = useState(() => ({ ...emptyTodoForm }));
   const [loading, setLoading] = useState(true);
   const [savingTodo, setSavingTodo] = useState(false);
-  const [q, setQ] = useState("");
+  const [q, setQ] = useProjectSearchParam();
   const [progressMap, setProgressMap] = useState<Record<string, ProgressCategory>>({});
 
   const visibleDates = Array.from({ length: 7 }, (_, index) => addDays(weekStart, index));
@@ -98,7 +105,7 @@ function EngineerHome() {
       ] = await Promise.all([
           supabase
             .from("projects")
-            .select("id,title,service,status,location,engineer_id,created_at,scheduled_date")
+            .select("id,job_number,client_id,title,service,status,location,engineer_id,created_at,scheduled_date")
             .eq("archived", false)
             .order("created_at", { ascending: false }),
           supabase.from("profiles").select("full_name").eq("id", userData.user.id).maybeSingle(),
@@ -128,7 +135,13 @@ function EngineerHome() {
         }, {}),
       );
 
-      setProjects((projectRows ?? []) as Project[]);
+      const rows = (projectRows ?? []) as Project[];
+      const clientIds = [...new Set(rows.map((p) => p.client_id).filter(Boolean))];
+      const { data: clients } = clientIds.length
+        ? await supabase.from("profiles").select("id,full_name").in("id", clientIds)
+        : { data: [] as { id: string; full_name: string | null }[] };
+      const clientNames = new Map((clients ?? []).map((c) => [c.id, c.full_name]));
+      setProjects(rows.map((p) => ({ ...p, client_name: clientNames.get(p.client_id) ?? null })));
       setEngineerName(profileRows?.full_name ?? "Engineer");
       setTodos((todoRows ?? []) as StaffTodo[]);
       setStaffRowAdded((todoRows ?? []).length > 0);
@@ -143,12 +156,7 @@ function EngineerHome() {
     load();
   }, [load]);
 
-  const filtered = projects.filter(
-    (p) =>
-      !q ||
-      p.title.toLowerCase().includes(q.toLowerCase()) ||
-      (p.location ?? "").toLowerCase().includes(q.toLowerCase()),
-  );
+  const filtered = projects.filter((p) => matchesProjectSearch(p, q));
 
   const todoMap = new Map(todos.map((todo) => [`${todo.staff_user_id}|${todo.todo_date}`, todo]));
   const doneCount = todos.filter((todo) => todo.is_done).length;
@@ -264,22 +272,27 @@ function EngineerHome() {
             Pick a project to open inspection, quotation, worksheet and more.
           </p>
         </div>
-        <div className="relative w-full max-w-xs">
-          <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search projects…"
-            className="pl-8"
-          />
-        </div>
       </div>
+
+        <ProjectSearchBar
+          className="mb-4"
+          value={q}
+          onChange={setQ}
+          shown={filtered.length}
+          total={projects.length}
+        />
 
       {loading ? (
         <p className="text-sm text-muted-foreground mb-4">Loading…</p>
       ) : filtered.length === 0 ? (
-        <div className="rounded-xl border bg-card p-6 text-center text-muted-foreground mb-4">
-          No projects found.
+        <div className="mb-4">
+          {projects.length === 0 ? (
+            <div className="rounded-xl border bg-card p-6 text-center text-muted-foreground">
+              No projects found.
+            </div>
+          ) : (
+            <NoProjectsMatch onClear={() => setQ("")} />
+          )}
         </div>
       ) : (
         <ul className="mb-5 grid gap-5 [grid-template-columns:repeat(auto-fill,minmax(min(380px,100%),1fr))]">
@@ -301,8 +314,8 @@ function EngineerHome() {
                 <div className={`absolute inset-y-0 left-0 w-[3px] ${colors.dot}`} />
                 <div className="pointer-events-none relative z-10 flex flex-1 flex-col">
                   <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                    <span className="shrink-0 text-[13px] font-medium uppercase tracking-wide text-muted-foreground">
-                      {svc?.label ?? p.service}
+                    <span className="min-w-0 break-words text-[13px] font-medium uppercase tracking-wide text-muted-foreground">
+                      {p.job_number ? `${p.job_number} · ` : ""}{svc?.label ?? p.service}
                     </span>
                     <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
                       <ProgressButton
