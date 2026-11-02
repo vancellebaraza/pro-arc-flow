@@ -389,19 +389,30 @@ function ReportsPage() {
     () => balances.filter((b) => b.type === "revenue" && b.balance !== 0),
     [balances],
   );
-  const expenseRows = useMemo(
-    () => balances.filter((b) => b.type === "expense" && b.balance !== 0),
+  // Expense accounts split by code: 5000-5999 is cost of sales, everything else is operating expenses.
+  const costOfSalesRows = useMemo(
+    () => balances.filter((b) => b.type === "expense" && b.balance !== 0 && /^5\d{3}$/.test(b.code)),
+    [balances],
+  );
+  const operatingExpenseRows = useMemo(
+    () => balances.filter((b) => b.type === "expense" && b.balance !== 0 && !/^5\d{3}$/.test(b.code)),
     [balances],
   );
   const totalRevenue = useMemo(
     () => revenueRows.reduce((sum, r) => sum + r.balance, 0),
     [revenueRows],
   );
-  const totalExpenses = useMemo(
-    () => expenseRows.reduce((sum, r) => sum + r.balance, 0),
-    [expenseRows],
+  const totalCostOfSales = useMemo(
+    () => costOfSalesRows.reduce((sum, r) => sum + r.balance, 0),
+    [costOfSalesRows],
   );
-  const netProfit = totalRevenue - totalExpenses;
+  const totalExpenses = useMemo(
+    () => operatingExpenseRows.reduce((sum, r) => sum + r.balance, 0),
+    [operatingExpenseRows],
+  );
+  const grossProfit = totalRevenue - totalCostOfSales;
+  // Same figure as revenue less every expense account, so Net Profit is unchanged by the split.
+  const netProfit = grossProfit - totalExpenses;
 
   // Balance Sheet: assets, liabilities, equity
   const assetRows = useMemo(
@@ -568,8 +579,27 @@ function ReportsPage() {
                   </div>
                 </div>
                 <div>
+                  <h3 className="mb-2 font-medium">Cost of sales</h3>
+                  {costOfSalesRows.map((r) => (
+                    <div key={r.code} className="flex justify-between py-1 text-sm">
+                      <span>{r.name}</span>
+                      <span>{r.balance.toFixed(2)}</span>
+                    </div>
+                  ))}
+                  <div className="flex justify-between border-t py-1 text-sm font-medium">
+                    <span>Total Cost of Sales</span>
+                    <span>{totalCostOfSales.toFixed(2)}</span>
+                  </div>
+                </div>
+                <div className="flex justify-between border-t-2 pt-2 text-base font-semibold">
+                  <span>Gross Profit</span>
+                  <span className={grossProfit >= 0 ? "text-green-700" : "text-red-700"}>
+                    {grossProfit.toFixed(2)}
+                  </span>
+                </div>
+                <div>
                   <h3 className="mb-2 font-medium">Expenses</h3>
-                  {expenseRows.map((r) => (
+                  {operatingExpenseRows.map((r) => (
                     <div key={r.code} className="flex justify-between py-1 text-sm">
                       <span>{r.name}</span>
                       <span>{r.balance.toFixed(2)}</span>

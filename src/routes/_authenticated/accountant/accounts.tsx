@@ -101,6 +101,19 @@ function AccountsPage() {
     return groups;
   }, [accounts]);
 
+  // Expense accounts are shown as two groups: cost of sales (5000s) and operating expenses (everything else, 6000s).
+  const accountSections = useMemo(() => {
+    const isCostOfSales = (code: string) => /^5\d{3}$/.test(code);
+    return accountTypeOrder.flatMap((type) => {
+      const list = groupedAccounts[type];
+      if (type !== "expense") return [{ key: type, title: accountTypeLabels[type] ?? type, accounts: list }];
+      return [
+        { key: "expense-cos", title: "Cost of sales (5000s)", accounts: list.filter((a) => isCostOfSales(a.code)) },
+        { key: "expense-opex", title: "Expenses (6000s)", accounts: list.filter((a) => !isCostOfSales(a.code)) },
+      ];
+    });
+  }, [groupedAccounts]);
+
   function resetForm() {
     setEditingAccount(null);
     setForm({
@@ -193,16 +206,15 @@ function AccountsPage() {
         {loading ? (
           <div className="rounded-card border bg-card shadow-[var(--shadow-card)] p-5 text-sm text-muted-foreground">Loading accounts…</div>
         ) : (
-          accountTypeOrder.map((type) => {
-            const groupAccounts = groupedAccounts[type];
+          accountSections.map(({ key, title, accounts: groupAccounts }) => {
             if (groupAccounts.length === 0) {
               return null;
             }
 
             return (
-              <section key={type} className="rounded-card border bg-card shadow-[var(--shadow-card)] p-4">
+              <section key={key} className="rounded-card border bg-card shadow-[var(--shadow-card)] p-4">
                 <div className="mb-4 flex items-center gap-2">
-                  <h2 className="font-display text-xl font-bold capitalize">{accountTypeLabels[type] ?? type}</h2>
+                  <h2 className="font-display text-xl font-bold capitalize">{title}</h2>
                   <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
                     {groupAccounts.length}
                   </span>
