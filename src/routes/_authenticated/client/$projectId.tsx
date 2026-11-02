@@ -113,6 +113,19 @@ function ProjectDetail() {
     load();
   }, [load]);
 
+  // Redraw the progress bar when the tab is shown again (e.g. after an engineer saved a report).
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [load]);
+
   async function decide(status: "approved" | "rejected") {
     if (!quote) return;
     const { error } = await supabase.from("quotations").update({ status }).eq("id", quote.id);

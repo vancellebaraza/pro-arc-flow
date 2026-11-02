@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import SignaturePad from "@/components/SignaturePad";
 import { SERVICES } from "@/lib/services";
 import { generateInspectionPdf } from "@/lib/pdf";
+import { INSPECTION_STAGES, inspectionStageBlockedReason } from "@/lib/inspectionStages";
 import { toast } from "sonner";
 import { ArrowLeft, Plus, Trash2, Save, FileDown, UploadCloud } from "lucide-react";
 import { getUserCached } from "@/lib/auth-cache";
@@ -54,14 +55,20 @@ function InspectionPage() {
   const [saving, setSaving] = useState(false);
   const [inspectionId, setInspectionId] = useState<string | null>(null);
   const [loadingSaved, setLoadingSaved] = useState(false);
+  const [projectStatus, setProjectStatus] = useState<string | null>(null);
+  const [savedStages, setSavedStages] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     const { data: p } = await supabase
       .from("projects")
-      .select("title,location,service")
+      .select("title,location,service,status")
       .eq("id", projectId)
       .maybeSingle();
     if (p) {
+      setProjectStatus(p.status);
+      setStage((cur) =>
+        cur === "initial" && (p.status === "scheduled" || p.status === "in_progress") ? "during" : cur,
+      );
       setProjectTitle(p.title);
       setProjectLocation(p.location ?? "");
       setProjectService(p.service);
@@ -79,6 +86,19 @@ function InspectionPage() {
     loadInspectionForStage(stage);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stage, projectId]);
+
+  async function refreshProjectState() {
+    const { data: p } = await supabase.from("projects").select("status").eq("id", projectId).maybeSingle();
+    if (p) setProjectStatus(p.status);
+    const { data: rows } = await supabase.from("inspections").select("stage").eq("project_id", projectId);
+    setSavedStages(Array.from(new Set((rows ?? []).map((r) => r.stage as string))));
+  }
+  useEffect(() => {
+    refreshProjectState();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
+
+  const stageBlocked = savedStages.includes(stage) ? null : inspectionStageBlockedReason(stage, projectStatus);
 
   async function uploadImage(file: File): Promise<string> {
     const { data: u } = await getUserCached();
@@ -183,6 +203,10 @@ function InspectionPage() {
   }
 
   async function save() {
+    if (!inspectionId && stageBlocked) {
+      toast.error(stageBlocked);
+      return;
+    }
     setSaving(true);
     try {
       const { data: u } = await getUserCached();
@@ -240,10 +264,16 @@ function InspectionPage() {
         }
       }
       if (error) throw error;
-      await supabase
-        .from("projects")
-        .update({ status: "inspected" as const })
-        .eq("id", projectId);
+      // The database moves the project on for During work (to in progress) and Final
+      // (to completed). Only the first Initial report moves a new request to Scope of Work.
+      if (stage === "initial" && !inspectionId && projectStatus === "requested") {
+        const { error: statusError } = await supabase
+          .from("projects")
+          .update({ status: "inspected" as const })
+          .eq("id", projectId);
+        if (statusError) throw statusError;
+      }
+      await refreshProjectState();
       toast.success("Inspection saved");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Save failed");
@@ -350,10 +380,17 @@ function InspectionPage() {
             onChange={(e) => setStage(e.target.value)}
             className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
           >
-            <option value="initial">Initial</option>
-            <option value="during">During work</option>
-            <option value="final">Final</option>
+            {INSPECTION_STAGES.map((s) => (
+              <option
+                key={s.value}
+                value={s.value}
+                disabled={!savedStages.includes(s.value) && !!inspectionStageBlockedReason(s.value, projectStatus)}
+              >
+                {s.label}
+              </option>
+            ))}
           </select>
+          {stageBlocked && <p className="mt-1 text-sm text-destructive">{stageBlocked}</p>}
         </div>
       </section>
 
