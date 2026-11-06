@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Input } from "@/components/ui/input";
@@ -20,15 +21,19 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { ChevronDown, ChevronRight, Plus, Search, Trash2, Undo2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Pencil, Plus, Search, Trash2, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { logAudit } from "@/lib/auditLog";
 import { ConfirmDialog } from "@/components/accountant/ConfirmDialog";
 import { CsvButton } from "@/components/accountant/CsvButton";
+import { useMyRoles } from "@/lib/auth";
 
 // Reversals carry this prefix plus the original entry id in `reference`, which is the only link the
 // create_manual_journal_entry RPC lets us store (it forces source_id to null).
 const REVERSAL_PREFIX = "REV:";
+// edit_manual_journal_entry writes this marker into the description of the reversal it posts,
+// which is how an edited entry is told apart from one reversed with the Reverse button.
+const EDIT_MARKER = "(edited: ";
 
 export const Route = createFileRoute("/_authenticated/accountant/journal")({
   component: JournalPage,
@@ -87,6 +92,17 @@ function JournalPage() {
   const [description, setDescription] = useState("");
   const [reference, setReference] = useState("");
   const [lines, setLines] = useState<DraftLine[]>([emptyLine(), emptyLine()]);
+
+  const queryClient = useQueryClient();
+  const { roles } = useMyRoles();
+  const canEdit = roles.includes("admin") || roles.includes("accountant");
+  // When set, the entry dialog edits this entry instead of creating a new one.
+  const [editTarget, setEditTarget] = useState<JournalEntry | null>(null);
+  const [editReason, setEditReason] = useState("");
+  const [confirmingEdit, setConfirmingEdit] = useState(false);
+  const [openingEditId, setOpeningEditId] = useState<string | null>(null);
+  // Synchronous lock against double submit (state updates are async).
+  const editInFlight = useRef(false);
 
   const [reverseTarget, setReverseTarget] = useState<JournalEntry | null>(null);
   const [reverseReason, setReverseReason] = useState("");
@@ -177,6 +193,153 @@ function JournalPage() {
     }
     return ids;
   }, [entries]);
+
+  // original entry id -> the reversal entry that points at it (if that reversal is in the loaded list)
+  const reversalOf = useMemo(() => {
+    const m = new Map<string, JournalEntry>();
+    for (const e of entries) {
+      if (e.reference?.startsWith(REVERSAL_PREFIX))
+        m.set(e.reference.slice(REVERSAL_PREFIX.length), e);
+    }
+    return m;
+  }, [entries]);
+
+  function isEdited(entry: JournalEntry) {
+    return !!reversalOf.get(entry.id)?.description.includes(EDIT_MARKER);
+  }
+
+  function canEditEntry(e: JournalEntry) {
+    return (
+      canEdit &&
+      e.source_type === "manual" &&
+      !e.reference?.startsWith(REVERSAL_PREFIX) &&
+      !reversedIds.has(e.id)
+    );
+  }
+
+  function showReversal(entryId: string) {
+    const rev = reversalOf.get(entryId);
+    if (!rev) return;
+    setQ("");
+    setExpanded((prev) => new Set(prev).add(rev.id));
+    setTimeout(
+      () =>
+        document
+          .getElementById(`journal-entry-${rev.id}`)
+          ?.scrollIntoView({ behavior: "smooth", block: "center" }),
+      50,
+    );
+  }
+
+  async function openEdit(entry: JournalEntry) {
+    if (openingEditId) return;
+    setOpeningEditId(entry.id);
+    try {
+      // Authoritative checks against the database; the list is capped and may be stale.
+      const { data: existing, error: existingError } = await supabase
+        .from("journal_entries")
+        .select("id")
+        .eq("reference", REVERSAL_PREFIX + entry.id)
+        .limit(1);
+      if (existingError) throw existingError;
+      if (existing && existing.length > 0) {
+        toast.error("This entry has already been reversed or edited.");
+        await load();
+        return;
+      }
+      const { data: freshLines, error: linesError } = await supabase
+        .from("journal_lines")
+        .select("id,account_id,debit,credit,memo")
+        .eq("journal_entry_id", entry.id);
+      if (linesError) throw linesError;
+
+      const fresh: JournalLine[] = (freshLines ?? []).map((l) => ({
+        id: l.id,
+        account_id: l.account_id,
+        debit: Number(l.debit) || 0,
+        credit: Number(l.credit) || 0,
+        memo: l.memo ?? null,
+      }));
+      const draft: DraftLine[] = fresh.map((l) => ({
+        account_id: l.account_id,
+        debit: l.debit > 0 ? String(l.debit) : "",
+        credit: l.credit > 0 ? String(l.credit) : "",
+        memo: l.memo ?? "",
+      }));
+      while (draft.length < 2) draft.push(emptyLine());
+
+      setEditTarget({ ...entry, lines: fresh });
+      setEntryDate(entry.entry_date);
+      setDescription(entry.description ?? "");
+      setReference(entry.reference ?? "");
+      setLines(draft);
+      setEditReason("");
+      setConfirmingEdit(false);
+      setOpen(true);
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setOpeningEditId(null);
+    }
+  }
+
+  function closeEntryDialog() {
+    setOpen(false);
+    setEditTarget(null);
+    setConfirmingEdit(false);
+    setEditReason("");
+  }
+
+  async function handleEditSave() {
+    if (!editTarget || editInFlight.current) return;
+    const payload = validateForm();
+    if (!payload) {
+      setConfirmingEdit(false);
+      return;
+    }
+    if (!editReason.trim()) {
+      toast.error("A reason is required.");
+      setConfirmingEdit(false);
+      return;
+    }
+    editInFlight.current = true;
+    setSubmitting(true);
+    try {
+      const { error } = await (
+        supabase as unknown as {
+          rpc: (
+            fn: "edit_manual_journal_entry",
+            args: Record<string, unknown>,
+          ) => PromiseLike<{ error: { message: string } | null }>;
+        }
+      ).rpc("edit_manual_journal_entry", {
+        p_entry_id: editTarget.id,
+        p_entry_date: entryDate,
+        p_description: description.trim(),
+        p_reference: reference.trim() || null,
+        p_lines: payload.map((l) => ({
+          account_id: l.account_id,
+          debit: l.debit,
+          credit: l.credit,
+          ...(l.memo ? { memo: l.memo } : {}),
+        })),
+        p_reason: editReason.trim(),
+      });
+      if (error) throw new Error(error.message);
+      toast.success("Entry corrected. The original was reversed and a new entry posted.");
+      closeEntryDialog();
+      resetForm();
+      await load();
+      // Ledger and report pages read the same tables; drop any cached copies.
+      await queryClient.invalidateQueries();
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : String(error));
+      setConfirmingEdit(false);
+    } finally {
+      editInFlight.current = false;
+      setSubmitting(false);
+    }
+  }
 
   async function handleReverse() {
     if (!reverseTarget || reverseInFlight.current) return;
@@ -285,12 +448,17 @@ function JournalPage() {
     return { debit, credit, diff: Math.round((debit - credit) * 100) / 100 };
   }, [lines]);
 
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  type CleanLine = { account_id: string; debit: number; credit: number; memo: string | null };
 
+  /** Shared by create and edit. Shows a toast and returns null when the form is not valid. */
+  function validateForm(): CleanLine[] | null {
     if (!description.trim()) {
       toast.error("Description is required.");
-      return;
+      return null;
+    }
+    if (editTarget && reference.trim().toUpperCase().startsWith(REVERSAL_PREFIX)) {
+      toast.error("The reference cannot start with REV:.");
+      return null;
     }
 
     const cleanLines = lines.filter(
@@ -299,13 +467,13 @@ function JournalPage() {
 
     if (cleanLines.length < 2) {
       toast.error("Add at least two lines with an account and an amount.");
-      return;
+      return null;
     }
 
     for (const l of cleanLines) {
       if (Number(l.debit) > 0 && Number(l.credit) > 0) {
         toast.error("A line can't have both a debit and a credit — split it into two lines.");
-        return;
+        return null;
       }
     }
 
@@ -313,15 +481,31 @@ function JournalPage() {
       toast.error(
         `Entry is not balanced. Debits ${totals.debit.toFixed(2)} vs credits ${totals.credit.toFixed(2)}.`,
       );
-      return;
+      return null;
     }
 
-    const payload = cleanLines.map((l) => ({
+    return cleanLines.map((l) => ({
       account_id: l.account_id,
       debit: Number(l.debit) || 0,
       credit: Number(l.credit) || 0,
       memo: l.memo.trim() || null,
     }));
+  }
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    const payload = validateForm();
+    if (!payload) return;
+
+    if (editTarget) {
+      if (!editReason.trim()) {
+        toast.error("A reason is required.");
+        return;
+      }
+      setConfirmingEdit(true);
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -439,6 +623,7 @@ function JournalPage() {
                 return (
                   <Fragment key={entry.id}>
                     <tr
+                      id={`journal-entry-${entry.id}`}
                       className="border-t cursor-pointer hover:bg-surface/60"
                       onClick={() => toggle(entry.id)}
                     >
@@ -466,13 +651,47 @@ function JournalPage() {
                         >
                           {isBalanced ? "balanced" : "unbalanced"}
                         </span>
-                        {reversedIds.has(entry.id) && (
-                          <span className="ml-1 inline-flex items-center rounded-full bg-amber-500/10 px-2 py-0.5 text-xs text-amber-700">
-                            reversed
-                          </span>
-                        )}
+                        {reversedIds.has(entry.id) &&
+                          (isEdited(entry) ? (
+                            <button
+                              type="button"
+                              title="Edited — show the reversal entry"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                showReversal(entry.id);
+                              }}
+                              className="ml-1 inline-flex items-center rounded-full bg-sky-500/10 px-2 py-0.5 text-xs text-sky-700 underline-offset-2 hover:underline"
+                            >
+                              Edited
+                            </button>
+                          ) : (
+                            <span className="ml-1 inline-flex items-center rounded-full bg-amber-500/10 px-2 py-0.5 text-xs text-amber-700">
+                              reversed
+                            </span>
+                          ))}
                       </td>
                       <td className="p-3 text-right">
+                        {canEditEntry(entry) && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={openingEditId !== null}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void openEdit(entry);
+                            }}
+                          >
+                            <Pencil className="mr-1 h-4 w-4" />
+                            Edit
+                          </Button>
+                        )}
+                        {entry.source_type &&
+                          entry.source_type !== "manual" &&
+                          !entry.reference?.startsWith(REVERSAL_PREFIX) && (
+                            <div className="mt-1 max-w-[14rem] text-xs text-muted-foreground">
+                              Correct this from the Invoices / Bills / Payments page.
+                            </div>
+                          )}
                         {!entry.reference?.startsWith(REVERSAL_PREFIX) &&
                           !reversedIds.has(entry.id) && (
                             <Button
@@ -528,13 +747,91 @@ function JournalPage() {
         </div>
       )}
 
-      <Dialog open={open} onOpenChange={(next) => !submitting && setOpen(next)}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+      <Dialog open={open} onOpenChange={(next) => !submitting && !next && closeEntryDialog()}>
+        <DialogContent className="max-h-[90dvh] max-w-2xl overflow-y-auto">
+          {editTarget && confirmingEdit ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>Confirm the correction</DialogTitle>
+                <DialogDescription>
+                  Check the old and new lines. The original entry will be reversed and the new one
+                  posted to the ledger immediately.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="grid gap-3 md:grid-cols-2">
+                <div className="min-w-0 rounded-lg border p-3">
+                  <div className="mb-1 text-xs font-medium uppercase text-muted-foreground">
+                    Old
+                  </div>
+                  <div className="break-words text-sm">
+                    {editTarget.entry_date} · {editTarget.description}
+                  </div>
+                  <div className="break-words text-xs text-muted-foreground">
+                    Ref: {editTarget.reference ?? "—"}
+                  </div>
+                  <div className="mt-2 space-y-1">
+                    {editTarget.lines.map((l) => (
+                      <div key={l.id} className="flex justify-between gap-2 text-sm">
+                        <span className="min-w-0 break-words">{accountLabel(l.account_id)}</span>
+                        <span className="shrink-0">
+                          {l.debit > 0 ? `Dr ${l.debit.toFixed(2)}` : `Cr ${l.credit.toFixed(2)}`}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div className="min-w-0 rounded-lg border border-primary/40 p-3">
+                  <div className="mb-1 text-xs font-medium uppercase text-muted-foreground">
+                    New
+                  </div>
+                  <div className="break-words text-sm">
+                    {entryDate} · {description.trim()}
+                  </div>
+                  <div className="break-words text-xs text-muted-foreground">
+                    Ref: {reference.trim() || "—"}
+                  </div>
+                  <div className="mt-2 space-y-1">
+                    {lines
+                      .filter((l) => l.account_id && (Number(l.debit) > 0 || Number(l.credit) > 0))
+                      .map((l, i) => (
+                        <div key={i} className="flex justify-between gap-2 text-sm">
+                          <span className="min-w-0 break-words">{accountLabel(l.account_id)}</span>
+                          <span className="shrink-0">
+                            {Number(l.debit) > 0
+                              ? `Dr ${Number(l.debit).toFixed(2)}`
+                              : `Cr ${Number(l.credit).toFixed(2)}`}
+                          </span>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              </div>
+              <p className="break-words text-sm">
+                <span className="text-muted-foreground">Reason: </span>
+                {editReason.trim()}
+              </p>
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={submitting}
+                  onClick={() => setConfirmingEdit(false)}
+                >
+                  Back
+                </Button>
+                <Button type="button" disabled={submitting} onClick={() => void handleEditSave()}>
+                  {submitting ? "Saving…" : "Confirm and save"}
+                </Button>
+              </DialogFooter>
+            </>
+          ) : (
+          <>
           <DialogHeader>
-            <DialogTitle>New journal entry</DialogTitle>
+            <DialogTitle>{editTarget ? "Edit journal entry" : "New journal entry"}</DialogTitle>
             <DialogDescription>
-              Post a manual double-entry transaction — payroll, adjustments, opening balances, and
-              anything else that doesn't come from an invoice or bill. Debits must equal credits.
+              {editTarget
+                ? "The original entry will be reversed and a corrected entry posted. Both stay in the ledger and the audit log. Debits must equal credits."
+                : "Post a manual double-entry transaction — payroll, adjustments, opening balances, and anything else that doesn't come from an invoice or bill. Debits must equal credits."}
             </DialogDescription>
           </DialogHeader>
 
@@ -658,20 +955,39 @@ function JournalPage() {
               </div>
             </div>
 
+            {editTarget && (
+              <div className="space-y-1.5">
+                <Label htmlFor="editReason">Reason for the change (required)</Label>
+                <Textarea
+                  id="editReason"
+                  value={editReason}
+                  onChange={(e) => setEditReason(e.target.value)}
+                  placeholder="e.g. Wrong account used"
+                />
+              </div>
+            )}
+
             <DialogFooter>
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setOpen(false)}
+                onClick={closeEntryDialog}
                 disabled={submitting}
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={submitting || totals.diff !== 0}>
-                {submitting ? "Posting…" : "Post entry"}
+              <Button
+                type="submit"
+                disabled={
+                  submitting || totals.diff !== 0 || (!!editTarget && !editReason.trim())
+                }
+              >
+                {editTarget ? "Review changes" : submitting ? "Posting…" : "Post entry"}
               </Button>
             </DialogFooter>
           </form>
+          </>
+          )}
         </DialogContent>
       </Dialog>
 
