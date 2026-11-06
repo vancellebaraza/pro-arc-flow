@@ -15,9 +15,19 @@ import {
 } from "@/components/ui/dialog";
 import { CsvButton } from "@/components/accountant/CsvButton";
 import { GeneralLedgerReport } from "@/components/accountant/GeneralLedgerReport";
-import { loadAging as loadAgingData, loadLedgerSums, type AgingRow } from "@/lib/accounting";
+import { loadAging as loadAgingData, loadLedgerLines, type AgingRow } from "@/lib/accounting";
+import { ReportDateBar } from "@/components/accountant/ReportDateBar";
+import { ProjectProfitReport } from "@/components/accountant/ProjectProfitReport";
+import { formatDay, nairobiToday, periodLabel } from "@/lib/generalLedger";
+import {
+  balancesFor,
+  statementsOf,
+  type AccountBalance,
+  type LedgerAccountInfo,
+  type LedgerLine,
+} from "@/lib/reportSums";
 
-const REPORT_TABS = ["trial-balance", "pl", "balance-sheet", "aging", "general-ledger"] as const;
+const REPORT_TABS = ["trial-balance", "pl", "balance-sheet", "aging", "general-ledger", "project-profit"] as const;
 type ReportTab = (typeof REPORT_TABS)[number];
 
 export const Route = createFileRoute("/_authenticated/accountant/reports")({
@@ -26,17 +36,6 @@ export const Route = createFileRoute("/_authenticated/accountant/reports")({
   }),
   component: ReportsPage,
 });
-
-interface AccountBalance {
-  id: string;
-  code: string;
-  name: string;
-  type: string;
-  isActive: boolean;
-  debit: number;
-  credit: number;
-  balance: number;
-}
 
 interface PartyView {
   kind: "client" | "vendor";
@@ -296,7 +295,14 @@ const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 function ReportsPage() {
   const navigate = useNavigate();
   const { tab = "trial-balance" } = Route.useSearch();
-  const [balances, setBalances] = useState<AccountBalance[]>([]);
+  const [today] = useState(() => nairobiToday());
+  const [ledgerAccounts, setLedgerAccounts] = useState<LedgerAccountInfo[]>([]);
+  const [ledgerLines, setLedgerLines] = useState<LedgerLine[]>([]);
+  // Trial Balance and Balance Sheet are "as at" reports; Profit & Loss covers a range (default All time).
+  const [tbAsAt, setTbAsAt] = useState(today);
+  const [bsAsAt, setBsAsAt] = useState(today);
+  const [plFrom, setPlFrom] = useState("");
+  const [plTo, setPlTo] = useState("");
   const [showZero, setShowZero] = useState(true);
   const [arAging, setArAging] = useState<AgingRow[]>([]);
   const [apAging, setApAging] = useState<AgingRow[]>([]);
@@ -327,26 +333,9 @@ function ReportsPage() {
 
     try {
       // Paged read: a plain select would silently stop at 1000 journal lines.
-      const ledger = await loadLedgerSums();
-      const result: AccountBalance[] = ledger.accounts.map((acc) => {
-        const s = ledger.sums.get(acc.id) ?? { debit: 0, credit: 0 };
-        // Asset/Expense accounts: normal balance is debit (debit - credit).
-        // Liability/Equity/Revenue accounts: normal balance is credit (credit - debit).
-        const isDebitNormal = acc.type === "asset" || acc.type === "expense";
-        const balance = isDebitNormal ? s.debit - s.credit : s.credit - s.debit;
-
-        return {
-          id: acc.id,
-          code: acc.code,
-          name: acc.name,
-          type: acc.type,
-          isActive: acc.is_active !== false,
-          debit: s.debit,
-          credit: s.credit,
-          balance,
-        };
-      });
-      setBalances(result);
+      const ledger = await loadLedgerLines();
+      setLedgerAccounts(ledger.accounts);
+      setLedgerLines(ledger.lines);
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
@@ -354,13 +343,17 @@ function ReportsPage() {
     }
   }
 
-  // Trial Balance: net per account. Debit minus credit, positive goes in Debit, negative in Credit,
-  // and an exact zero is shown in Debit. Everything is rounded to cents before it is summed.
-  // Inactive accounts only appear while they still carry a balance.
+  // Trial Balance: net per account as at a date. Debit minus credit, positive goes in Debit,
+  // negative in Credit, and an exact zero is shown in Debit. Everything is rounded to cents before
+  // it is summed. Inactive accounts only appear while they still carry a balance.
+  const tbBalances = useMemo(
+    () => balancesFor(ledgerAccounts, ledgerLines, { to: tbAsAt }),
+    [ledgerAccounts, ledgerLines, tbAsAt],
+  );
   const trialBalanceRows = useMemo(
     () =>
-      balances
-        .map((b) => {
+      tbBalances
+        .map((b: AccountBalance) => {
           const net = round2(b.debit - b.credit);
           return {
             id: b.id,
@@ -373,7 +366,7 @@ function ReportsPage() {
           };
         })
         .filter((r) => (r.isActive || r.net !== 0) && (showZero || r.net !== 0)),
-    [balances, showZero],
+    [tbBalances, showZero],
   );
   const trialBalanceTotals = useMemo(
     () =>
@@ -385,60 +378,30 @@ function ReportsPage() {
   );
   const trialBalanceDiff = round2(trialBalanceTotals.debit - trialBalanceTotals.credit);
 
-  // P&L: revenue and expense accounts
-  const revenueRows = useMemo(
-    () => balances.filter((b) => b.type === "revenue" && b.balance !== 0),
-    [balances],
+  // P&L: revenue and expense lines inside the chosen range (All time by default). Expense accounts
+  // split by code: 5000-5999 is cost of sales, everything else is operating expenses.
+  const pl = useMemo(
+    () => statementsOf(balancesFor(ledgerAccounts, ledgerLines, { from: plFrom, to: plTo })),
+    [ledgerAccounts, ledgerLines, plFrom, plTo],
   );
-  // Expense accounts split by code: 5000-5999 is cost of sales, everything else is operating expenses.
-  const costOfSalesRows = useMemo(
-    () => balances.filter((b) => b.type === "expense" && b.balance !== 0 && /^5\d{3}$/.test(b.code)),
-    [balances],
-  );
-  const operatingExpenseRows = useMemo(
-    () => balances.filter((b) => b.type === "expense" && b.balance !== 0 && !/^5\d{3}$/.test(b.code)),
-    [balances],
-  );
-  const totalRevenue = useMemo(
-    () => revenueRows.reduce((sum, r) => sum + r.balance, 0),
-    [revenueRows],
-  );
-  const totalCostOfSales = useMemo(
-    () => costOfSalesRows.reduce((sum, r) => sum + r.balance, 0),
-    [costOfSalesRows],
-  );
-  const totalExpenses = useMemo(
-    () => operatingExpenseRows.reduce((sum, r) => sum + r.balance, 0),
-    [operatingExpenseRows],
-  );
-  const grossProfit = totalRevenue - totalCostOfSales;
-  // Same figure as revenue less every expense account, so Net Profit is unchanged by the split.
-  const netProfit = grossProfit - totalExpenses;
+  const {
+    revenueRows,
+    costOfSalesRows,
+    operatingExpenseRows,
+    totalRevenue,
+    totalCostOfSales,
+    totalExpenses,
+    grossProfit,
+    netProfit,
+  } = pl;
 
-  // Balance Sheet: assets, liabilities, equity
-  const assetRows = useMemo(
-    () => balances.filter((b) => b.type === "asset" && b.balance !== 0),
-    [balances],
+  // Balance Sheet as at a date. Retained earnings is the cumulative net profit up to that date
+  // that has not been closed to equity, so assets = liabilities + equity holds on any date.
+  const bs = useMemo(
+    () => statementsOf(balancesFor(ledgerAccounts, ledgerLines, { to: bsAsAt })),
+    [ledgerAccounts, ledgerLines, bsAsAt],
   );
-  const liabilityRows = useMemo(
-    () => balances.filter((b) => b.type === "liability" && b.balance !== 0),
-    [balances],
-  );
-  const equityRows = useMemo(
-    () => balances.filter((b) => b.type === "equity" && b.balance !== 0),
-    [balances],
-  );
-  const totalAssets = useMemo(() => assetRows.reduce((sum, r) => sum + r.balance, 0), [assetRows]);
-  const totalLiabilities = useMemo(
-    () => liabilityRows.reduce((sum, r) => sum + r.balance, 0),
-    [liabilityRows],
-  );
-  const totalEquityBase = useMemo(
-    () => equityRows.reduce((sum, r) => sum + r.balance, 0),
-    [equityRows],
-  );
-  // Retained earnings for the sheet = net profit not yet formally closed to equity
-  const totalEquity = totalEquityBase + netProfit;
+  const { assetRows, liabilityRows, equityRows, totalAssets, totalLiabilities, totalEquity } = bs;
 
   return (
     <div className="fade-in flex flex-col gap-5">
@@ -468,15 +431,19 @@ function ReportsPage() {
             <TabsTrigger value="balance-sheet">Balance Sheet</TabsTrigger>
             <TabsTrigger value="aging">AR/AP Aging</TabsTrigger>
             <TabsTrigger value="general-ledger">General Ledger</TabsTrigger>
+            <TabsTrigger value="project-profit">Project Profit</TabsTrigger>
           </TabsList>
 
           <TabsContent value="trial-balance">
             <Card>
               <CardHeader>
                 <div className="flex items-center justify-between gap-2">
-                  <CardTitle>Trial Balance</CardTitle>
+                  <div>
+                    <CardTitle>Trial Balance</CardTitle>
+                    <p className="mt-1 text-sm text-muted-foreground">As at {formatDay(tbAsAt)}</p>
+                  </div>
                   <CsvButton
-                    name="trial-balance"
+                    name={`trial-balance-as-at-${tbAsAt}`}
                     headers={["Code", "Account", "Debit", "Credit"]}
                     rows={[
                       ...trialBalanceRows.map((r) => [
@@ -486,11 +453,13 @@ function ReportsPage() {
                         r.net < 0 ? r.credit : "",
                       ]),
                       ["", "Total", trialBalanceTotals.debit, trialBalanceTotals.credit],
+                      ["", `As at ${tbAsAt}`, "", ""],
                     ]}
                   />
                 </div>
               </CardHeader>
               <CardContent>
+                <ReportDateBar mode="as-at" today={today} date={tbAsAt} onChange={setTbAsAt} />
                 <div className="mb-3 flex items-center gap-2">
                   <Switch id="tb-show-zero" checked={showZero} onCheckedChange={setShowZero} />
                   <Label htmlFor="tb-show-zero" className="text-sm">
@@ -565,12 +534,27 @@ function ReportsPage() {
             {tab === "general-ledger" && <GeneralLedgerReport />}
           </TabsContent>
 
+          <TabsContent value="project-profit">
+            {tab === "project-profit" && <ProjectProfitReport />}
+          </TabsContent>
+
           <TabsContent value="pl">
             <Card>
               <CardHeader>
                 <CardTitle>Profit &amp; Loss</CardTitle>
+                <p className="mt-1 text-sm text-muted-foreground">{periodLabel(plFrom, plTo)}</p>
               </CardHeader>
               <CardContent className="space-y-6">
+                <ReportDateBar
+                  mode="range"
+                  today={today}
+                  from={plFrom}
+                  to={plTo}
+                  onChange={(f, t) => {
+                    setPlFrom(f);
+                    setPlTo(t);
+                  }}
+                />
                 <div>
                   <h3 className="mb-2 font-medium">Revenue</h3>
                   {revenueRows.map((r) => (
@@ -630,8 +614,10 @@ function ReportsPage() {
             <Card>
               <CardHeader>
                 <CardTitle>Balance Sheet</CardTitle>
+                <p className="mt-1 text-sm text-muted-foreground">As at {formatDay(bsAsAt)}</p>
               </CardHeader>
               <CardContent className="space-y-6">
+                <ReportDateBar mode="as-at" today={today} date={bsAsAt} onChange={setBsAsAt} />
                 <div>
                   <h3 className="mb-2 font-medium">Assets</h3>
                   {assetRows.map((r) => (
@@ -667,8 +653,8 @@ function ReportsPage() {
                     </div>
                   ))}
                   <div className="flex justify-between py-1 text-sm">
-                    <span>Retained Earnings (current period net profit)</span>
-                    <span>{netProfit.toFixed(2)}</span>
+                    <span>Retained Earnings (net profit to date)</span>
+                    <span>{bs.netProfit.toFixed(2)}</span>
                   </div>
                   <div className="flex justify-between border-t py-1 text-sm font-medium">
                     <span>Total Equity</span>
@@ -694,6 +680,10 @@ function ReportsPage() {
           </TabsContent>
 
           <TabsContent value="aging">
+            <p className="mb-3 text-sm text-muted-foreground">
+              As at today ({formatDay(today)}). Ageing shows what is owed now; it has no date filter
+              because invoice and bill statuses are not stored with the date they changed.
+            </p>
             <div className="grid gap-6 md:grid-cols-2">
               <Card>
                 <CardHeader>

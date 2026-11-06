@@ -244,12 +244,12 @@ export function presetRange(
 // ---------- CSV
 
 const FORMULA_START = /^[=+\-@\t\r]/;
-function csvText(s: string | null | undefined) {
+export function csvText(s: string | null | undefined) {
   const v = s ?? "";
   // Text starting with = + - @ would run as a formula in Excel, so it gets a leading quote mark.
   return `"${(FORMULA_START.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`;
 }
-const csvNum = (cents: number) => (cents / 100).toFixed(2);
+export const csvNum = (cents: number) => (cents / 100).toFixed(2);
 
 export const GL_CSV_HEADERS = [
   "Account code",

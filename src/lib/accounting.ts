@@ -28,7 +28,7 @@ export async function fetchAllRows<T>(
   }
 }
 
-async function inChunks<T>(ids: string[], run: (chunk: string[]) => PageResult<T>): Promise<T[]> {
+export async function inChunks<T>(ids: string[], run: (chunk: string[]) => PageResult<T>): Promise<T[]> {
   const out: T[] = [];
   for (let i = 0; i < ids.length; i += IN_CHUNK) {
     const { data, error } = await run(ids.slice(i, i + IN_CHUNK));
@@ -91,6 +91,44 @@ export async function loadLedgerSums(): Promise<LedgerSums> {
     totalDebit: round2(totalDebit),
     totalCredit: round2(totalCredit),
   };
+}
+
+/**
+ * Every journal line with its entry date, for statements that need a date filter. Amounts are in
+ * integer cents. Same population as loadLedgerSums (no status filter), just keeping the date.
+ */
+export async function loadLedgerLines(): Promise<{
+  accounts: LedgerAccount[];
+  lines: { account_id: string; entry_date: string; debit: number; credit: number }[];
+}> {
+  const [{ data: accounts, error }, raw] = await Promise.all([
+    supabase.from("accounts").select("id,code,name,type,is_active").order("code"),
+    fetchAllRows<{
+      account_id: string;
+      debit: number | string;
+      credit: number | string;
+      journal_entries: { entry_date: string } | { entry_date: string }[] | null;
+    }>((from, to) =>
+      supabase
+        .from("journal_lines")
+        .select("account_id,debit,credit,journal_entries!inner(entry_date)")
+        .order("id")
+        .range(from, to),
+    ),
+  ]);
+  if (error) throw new Error(error.message);
+  const lines = [];
+  for (const r of raw) {
+    const e = Array.isArray(r.journal_entries) ? r.journal_entries[0] : r.journal_entries;
+    if (!e) continue;
+    lines.push({
+      account_id: r.account_id,
+      entry_date: String(e.entry_date).slice(0, 10),
+      debit: Math.round((Number(r.debit) || 0) * 100),
+      credit: Math.round((Number(r.credit) || 0) * 100),
+    });
+  }
+  return { accounts: accounts ?? [], lines };
 }
 
 /** Net (debit minus credit) of every account whose code passes `match`. */

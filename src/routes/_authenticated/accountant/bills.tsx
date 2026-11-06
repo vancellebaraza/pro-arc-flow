@@ -13,7 +13,9 @@ import {
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -39,6 +41,16 @@ interface AccountOption {
   name: string;
   code: string;
 }
+
+interface ProjectOption {
+  id: string;
+  job_number: string | null;
+  title: string | null;
+  location: string | null;
+}
+
+const isCostOfSalesCode = (code: string) => /^5\d{3}$/.test(code);
+const NO_PROJECT = "__none__";
 
 interface BillRecord {
   id: string;
@@ -66,6 +78,8 @@ function BillsPage() {
 
   const [vendorId, setVendorId] = useState("");
   const [expenseAccountId, setExpenseAccountId] = useState("");
+  const [projects, setProjects] = useState<ProjectOption[]>([]);
+  const [projectId, setProjectId] = useState("");
   const [description, setDescription] = useState("");
   const [billNumber, setBillNumber] = useState("");
   const [amount, setAmount] = useState("");
@@ -101,6 +115,25 @@ function BillsPage() {
       setExpenseAccounts(accountData ?? []);
     }
 
+    // Optional project for the bill. Paged so a long project list is never cut at 1000 rows.
+    const projectRows: ProjectOption[] = [];
+    for (let from = 0; ; from += 1000) {
+      const { data: page, error: projectError } = await supabase
+        .from("projects")
+        .select("id,job_number,title,location")
+        .eq("archived", false)
+        .order("created_at", { ascending: false })
+        .order("id")
+        .range(from, from + 999);
+      if (projectError) {
+        toast.error(projectError.message);
+        break;
+      }
+      projectRows.push(...((page ?? []) as ProjectOption[]));
+      if (!page || page.length < 1000) break;
+    }
+    setProjects(projectRows);
+
     const { data: billData, error: billError } = await supabase
       .from("bills")
       .select("id,vendor_id,description,bill_number,status,amount,bill_date,expense_account_id,vendors(name)")
@@ -131,6 +164,7 @@ function BillsPage() {
   function openCreateDialog() {
     setVendorId("");
     setExpenseAccountId("");
+    setProjectId("");
     setDescription("");
     setBillNumber("");
     setAmount("");
@@ -156,6 +190,7 @@ function BillsPage() {
       const { error } = await supabase.from("bills").insert({
         vendor_id: vendorId,
         expense_account_id: expenseAccountId,
+        project_id: projectId || null,
         description: description.trim(),
         bill_number: billNumber.trim() || null,
         amount: amountNum,
@@ -171,6 +206,7 @@ function BillsPage() {
       void logAudit("bills", crypto.randomUUID(), "insert", null, {
         vendor_id: vendorId,
         expense_account_id: expenseAccountId,
+        project_id: projectId || null,
         description: description.trim(),
         amount: amountNum,
       });
@@ -312,13 +348,62 @@ function BillsPage() {
                   <SelectValue placeholder="Choose expense category" />
                 </SelectTrigger>
                 <SelectContent>
-                  {expenseAccounts.map((a) => (
-                    <SelectItem key={a.id} value={a.id}>
-                      {a.code} — {a.name}
+                  <SelectGroup>
+                    <SelectLabel>Cost of sales (5000s)</SelectLabel>
+                    {expenseAccounts
+                      .filter((a) => isCostOfSalesCode(a.code))
+                      .map((a) => (
+                        <SelectItem key={a.id} value={a.id}>
+                          {a.code} — {a.name}
+                        </SelectItem>
+                      ))}
+                  </SelectGroup>
+                  <SelectGroup>
+                    <SelectLabel>Expenses (6000s)</SelectLabel>
+                    {expenseAccounts
+                      .filter((a) => !isCostOfSalesCode(a.code))
+                      .map((a) => (
+                        <SelectItem key={a.id} value={a.id}>
+                          {a.code} — {a.name}
+                        </SelectItem>
+                      ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Project (optional)</Label>
+              <Select
+                value={projectId || NO_PROJECT}
+                onValueChange={(v) => setProjectId(v === NO_PROJECT ? "" : v)}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="No project" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_PROJECT}>No project</SelectItem>
+                  {projects.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      {[p.job_number, p.title, p.location].filter(Boolean).join(" · ") ||
+                        "Untitled project"}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+              {projectId &&
+                expenseAccountId &&
+                !isCostOfSalesCode(
+                  expenseAccounts.find((a) => a.id === expenseAccountId)?.code ?? "",
+                ) && (
+                  <p
+                    role="status"
+                    className="rounded-md border border-yellow-300 bg-yellow-50 p-2 text-sm text-yellow-800"
+                  >
+                    This bill will not count as project cost of sales. Choose a 5000-series
+                    account.
+                  </p>
+                )}
             </div>
 
             <div className="space-y-2">
