@@ -10,10 +10,21 @@ interface Props {
   shown: number;
   total: number;
   className?: string;
+  /** What is being counted, singular. Defaults to "project". */
+  noun?: string;
+  placeholder?: string;
 }
 
 /** Search box with a short debounce, a clear button and an "x of y projects" count. */
-export function ProjectSearchBar({ value, onChange, shown, total, className }: Props) {
+export function ProjectSearchBar({
+  value,
+  onChange,
+  shown,
+  total,
+  className,
+  noun = "project",
+  placeholder = "Search job no., title, client, location…",
+}: Props) {
   const [text, setText] = useState(value);
   const committed = useRef(value);
 
@@ -52,8 +63,8 @@ export function ProjectSearchBar({ value, onChange, shown, total, className }: P
           enterKeyHint="search"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Search job no., title, client, location…"
-          aria-label="Search projects"
+          placeholder={placeholder}
+          aria-label={`Search ${noun}s`}
           autoComplete="off"
           className="h-11 pl-9 pr-10 text-base [&::-webkit-search-cancel-button]:hidden"
         />
@@ -69,7 +80,7 @@ export function ProjectSearchBar({ value, onChange, shown, total, className }: P
         )}
       </div>
       <p className="mt-1.5 text-sm text-muted-foreground" aria-live="polite">
-        {searching ? `${shown} of ${total} projects` : `${total} ${total === 1 ? "project" : "projects"}`}
+        {searching ? `${shown} of ${total} ${noun}s` : `${total} ${total === 1 ? noun : `${noun}s`}`}
       </p>
     </div>
   );

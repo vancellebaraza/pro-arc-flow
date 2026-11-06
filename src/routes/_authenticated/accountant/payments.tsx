@@ -37,7 +37,7 @@ function PaymentsPage() {
 
     const { data: invoices, error: invError } = await supabase
       .from("invoices")
-      .select("id,invoice_number,total,client_id,client_display_name,status")
+      .select("id,invoice_number,total,client_id,client_display_name,status,job_number,project_title,site_location")
       .in("status", ["sent", "partially_paid"]) // void invoices are excluded by this status list
       .neq("status", "void");
 
@@ -71,6 +71,9 @@ function PaymentsPage() {
         total: Number(inv.total) || 0,
         client_id: inv.client_id,
         client_name: inv.client_display_name ?? names.get(inv.client_id) ?? null,
+        job_number: (inv as { job_number?: string | null }).job_number ?? null,
+        project_title: (inv as { project_title?: string | null }).project_title ?? null,
+        site_location: (inv as { site_location?: string | null }).site_location ?? null,
         paid_so_far: paidMap.get(inv.id) ?? 0,
       }))
       .filter((inv) => inv.paid_so_far < inv.total);
@@ -134,6 +137,7 @@ function PaymentsPage() {
                   <div>
                     <div className="font-medium">
                       {inv.invoice_number}
+                      {inv.job_number ? ` · ${inv.job_number}` : ""}
                       {inv.client_name ? ` — ${inv.client_name}` : ""}
                     </div>
                     <div className="text-sm text-muted-foreground">

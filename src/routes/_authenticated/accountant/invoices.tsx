@@ -25,10 +25,15 @@ import {
   type PayableInvoice,
 } from "@/components/accountant/RecordPaymentDialog";
 import { printInvoice } from "@/lib/invoicePrint";
+import { ProjectSearchBar } from "@/components/ProjectSearchBar";
+import { useProjectSearchParam } from "@/hooks/useProjectSearchParam";
+import { validateProjectSearch } from "@/lib/projectSearch";
+import { matchesInvoiceSearch } from "@/lib/invoiceSearch";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
 export const Route = createFileRoute("/_authenticated/accountant/invoices")({
+  validateSearch: validateProjectSearch,
   component: InvoicesPage,
 });
 
@@ -65,7 +70,15 @@ interface InvoiceRecord {
   vat_amount: number;
   client_id: string;
   client_display_name: string | null;
+  // Filled by the database; null on any invoice it could not resolve.
+  job_number: string | null;
+  project_title: string | null;
+  site_location: string | null;
 }
+
+const INVOICE_COLUMNS =
+  "id,invoice_number,status,total,issue_date,due_date,quotation_id,subtotal,vat_amount,client_id,client_display_name,job_number,project_title,site_location";
+const PAGE_SIZE = 1000;
 
 interface StuckProject {
   job_number: string;
@@ -90,6 +103,7 @@ function InvoicesPage() {
   const [dueDate, setDueDate] = useState("");
   const [saving, setSaving] = useState(false);
   const { roles } = useMyRoles();
+  const [q, setQ] = useProjectSearchParam();
   // Matches the task spec; the database policy decides what is actually allowed (see setFlag).
   const canFlag = roles.includes("admin") || roles.includes("accountant");
   const [showFlagged, setShowFlagged] = useState(false);
@@ -114,20 +128,25 @@ function InvoicesPage() {
   async function loadData() {
     setLoading(true);
 
-    const { data: existingInvoices, error: invoicesError } = await supabase
-      .from("invoices")
-      .select(
-        "id,invoice_number,status,total,issue_date,due_date,quotation_id,subtotal,vat_amount,client_id,client_display_name",
-      )
-      .order("created_at", { ascending: false });
-
-    if (invoicesError) {
-      toast.error(invoicesError.message);
-      setLoading(false);
-      return;
+    // PostgREST caps a response at 1000 rows, so read the list in chunks until a short page.
+    const existingInvoices: InvoiceRecord[] = [];
+    for (let from = 0; ; from += PAGE_SIZE) {
+      const { data: page, error: invoicesError } = await supabase
+        .from("invoices")
+        .select(INVOICE_COLUMNS)
+        .order("created_at", { ascending: false })
+        .order("id")
+        .range(from, from + PAGE_SIZE - 1);
+      if (invoicesError) {
+        toast.error(invoicesError.message);
+        setLoading(false);
+        return;
+      }
+      existingInvoices.push(...((page ?? []) as unknown as InvoiceRecord[]));
+      if (!page || page.length < PAGE_SIZE) break;
     }
 
-    setInvoices(existingInvoices ?? []);
+    setInvoices(existingInvoices);
 
     const { data: allocRows } = await supabase
       .from("payment_allocations")
@@ -467,6 +486,9 @@ function InvoicesPage() {
       total: Number(inv.total) || 0,
       client_id: inv.client_id,
       client_name: clientNameFor(inv),
+      job_number: inv.job_number,
+      project_title: inv.project_title,
+      site_location: inv.site_location,
       paid_so_far: paidByInvoice.get(inv.id) ?? 0,
     };
   }
@@ -478,6 +500,9 @@ function InvoicesPage() {
     (inv) =>
       (showFlagged || !invoiceFlags.get(inv.quotation_id)?.flagged) &&
       (showVoided || inv.status !== "void"),
+  );
+  const searchedInvoices = visibleInvoices.filter((inv) =>
+    matchesInvoiceSearch({ ...inv, client_name: clientNameFor(inv) }, q),
   );
   const flaggedCount =
     availableQuotations.filter((q) => q.do_not_invoice).length +
@@ -653,16 +678,37 @@ function InvoicesPage() {
             <div className="text-sm text-muted-foreground">No invoices to show.</div>
           ) : (
             <div className="space-y-2">
-              {visibleInvoices.map((inv) => {
+              <ProjectSearchBar
+                className="mb-3"
+                value={q}
+                onChange={setQ}
+                shown={searchedInvoices.length}
+                total={visibleInvoices.length}
+                noun="invoice"
+                placeholder="Search invoice no., client, job no., project, site, amount…"
+              />
+              {searchedInvoices.length === 0 && (
+                <div className="rounded-xl border bg-card p-6 text-center">
+                  <p className="text-muted-foreground">No invoices match your search.</p>
+                  <button
+                    type="button"
+                    onClick={() => setQ("")}
+                    className="mt-2 text-sm font-medium underline underline-offset-4"
+                  >
+                    Clear search
+                  </button>
+                </div>
+              )}
+              {searchedInvoices.map((inv) => {
                 const flag = invoiceFlags.get(inv.quotation_id) ?? { flagged: false, reason: null };
                 const isVoid = inv.status === "void";
                 return (
                   <div
                     key={inv.id}
-                    className={`flex items-center justify-between rounded-lg border p-4 ${isVoid ? "opacity-60" : ""}`}
+                    className={`flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between ${isVoid ? "opacity-60" : ""}`}
                   >
-                    <div>
-                      <div className="flex items-center gap-2 font-medium">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 font-medium">
                         {inv.invoice_number}
                         {isVoid && (
                           <Badge variant="outline" className="text-muted-foreground">
@@ -670,12 +716,23 @@ function InvoicesPage() {
                           </Badge>
                         )}
                       </div>
-                      <div className="text-sm text-muted-foreground">
+                      {(inv.job_number || inv.project_title) && (
+                        <div className="break-words text-sm">
+                          {[inv.job_number, inv.project_title].filter(Boolean).join(" · ")}
+                        </div>
+                      )}
+                      {inv.site_location && (
+                        <div className="break-words text-xs text-muted-foreground">
+                          {inv.site_location}
+                        </div>
+                      )}
+                      <div className="break-words text-sm text-muted-foreground">
+                        {clientNameFor(inv) ? `${clientNameFor(inv)} • ` : ""}
                         {isVoid ? "" : `${inv.status} • `}Total: {Number(inv.total).toFixed(2)} •
                         Issued {new Date(inv.issue_date).toLocaleDateString()}
                       </div>
                     </div>
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1 sm:shrink-0 sm:justify-end">
                       {renderFlagButton(inv.quotation_id, inv.invoice_number, flag)}
                       <Button
                         variant="ghost"

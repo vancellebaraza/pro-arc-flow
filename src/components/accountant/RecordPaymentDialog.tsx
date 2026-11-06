@@ -28,6 +28,9 @@ export interface PayableInvoice {
   total: number;
   client_id: string;
   client_name: string | null;
+  job_number?: string | null;
+  project_title?: string | null;
+  site_location?: string | null;
   paid_so_far: number;
 }
 
@@ -169,6 +172,18 @@ export function RecordPaymentDialog({ invoice, onClose, onDone }: Props) {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
+            {(invoice.job_number || invoice.project_title || invoice.site_location) && (
+              <div className="min-w-0 break-words rounded-lg border bg-muted/40 p-3 text-sm">
+                {(invoice.job_number || invoice.project_title) && (
+                  <div className="font-medium">
+                    {[invoice.job_number, invoice.project_title].filter(Boolean).join(" · ")}
+                  </div>
+                )}
+                {invoice.site_location && (
+                  <div className="text-xs text-muted-foreground">{invoice.site_location}</div>
+                )}
+              </div>
+            )}
             <div className="space-y-2">
               <Label>Amount</Label>
               <Input

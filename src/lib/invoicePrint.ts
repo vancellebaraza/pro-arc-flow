@@ -19,6 +19,9 @@ export interface PrintableInvoice {
   vat_amount?: number;
   total: number;
   client_name: string | null;
+  job_number?: string | null;
+  project_title?: string | null;
+  site_location?: string | null;
 }
 
 /** Opens a print-ready invoice in a new window; "Save as PDF" in the print dialog gives the PDF. */
@@ -47,6 +50,12 @@ export async function printInvoice(inv: PrintableInvoice): Promise<void> {
   const totalRow = (label: string, v: number) =>
     `<tr class="tot"><td colspan="4" class="r">${label}</td><td class="r">${v.toFixed(2)}</td></tr>`;
 
+  const detail = [
+    inv.job_number ? `Job no.: ${esc(inv.job_number)}` : "",
+    inv.project_title ? `Project: ${esc(inv.project_title)}` : "",
+    inv.site_location ? `Site: ${esc(inv.site_location)}` : "",
+  ].filter(Boolean);
+
   win.document.open();
   win.document
     .write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(inv.invoice_number)}</title>
@@ -54,7 +63,7 @@ export async function printInvoice(inv: PrintableInvoice): Promise<void> {
 th,td{border-bottom:1px solid #ddd;padding:8px;text-align:left;font-size:14px}.r{text-align:right}.tot td{font-weight:600;border-bottom:none}
 .muted{color:#666;font-size:14px}</style></head><body>
 <h1>Invoice ${esc(inv.invoice_number)}</h1>
-<div class="muted">${inv.client_name ? `Bill to: ${esc(inv.client_name)}<br>` : ""}Issued ${esc(new Date(inv.issue_date).toLocaleDateString())}${inv.due_date ? ` • Due ${esc(new Date(inv.due_date).toLocaleDateString())}` : ""} • Status: ${esc(inv.status)}</div>
+<div class="muted">${inv.client_name ? `Bill to: ${esc(inv.client_name)}<br>` : ""}${detail.map((d) => `${d}<br>`).join("")}Issued ${esc(new Date(inv.issue_date).toLocaleDateString())}${inv.due_date ? ` • Due ${esc(new Date(inv.due_date).toLocaleDateString())}` : ""} • Status: ${esc(inv.status)}</div>
 <table><thead><tr><th>Description</th><th>Unit</th><th class="r">Qty</th><th class="r">Unit cost</th><th class="r">Amount</th></tr></thead><tbody>${rows}
 ${inv.subtotal != null ? totalRow("Subtotal", Number(inv.subtotal)) : ""}${inv.vat_amount != null ? totalRow("VAT", Number(inv.vat_amount)) : ""}${totalRow("Total", Number(inv.total))}
 </tbody></table>
