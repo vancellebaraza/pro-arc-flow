@@ -14,9 +14,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { CsvButton } from "@/components/accountant/CsvButton";
+import { GeneralLedgerReport } from "@/components/accountant/GeneralLedgerReport";
 import { loadAging as loadAgingData, loadLedgerSums, type AgingRow } from "@/lib/accounting";
 
-const REPORT_TABS = ["trial-balance", "pl", "balance-sheet", "aging"] as const;
+const REPORT_TABS = ["trial-balance", "pl", "balance-sheet", "aging", "general-ledger"] as const;
 type ReportTab = (typeof REPORT_TABS)[number];
 
 export const Route = createFileRoute("/_authenticated/accountant/reports")({
@@ -466,6 +467,7 @@ function ReportsPage() {
             <TabsTrigger value="pl">Profit &amp; Loss</TabsTrigger>
             <TabsTrigger value="balance-sheet">Balance Sheet</TabsTrigger>
             <TabsTrigger value="aging">AR/AP Aging</TabsTrigger>
+            <TabsTrigger value="general-ledger">General Ledger</TabsTrigger>
           </TabsList>
 
           <TabsContent value="trial-balance">
@@ -557,6 +559,10 @@ function ReportsPage() {
                 </p>
               </CardContent>
             </Card>
+          </TabsContent>
+
+          <TabsContent value="general-ledger">
+            {tab === "general-ledger" && <GeneralLedgerReport />}
           </TabsContent>
 
           <TabsContent value="pl">
