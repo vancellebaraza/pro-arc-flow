@@ -1,0 +1,78 @@
+import { useState } from "react";
+import { X } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { canRejectProject, rejectProject } from "@/lib/rejectProject";
+
+interface Props {
+  projectId: string;
+  projectStatus: string | null | undefined;
+  /** Latest quotation of the project, if any. */
+  quotationId?: string | null;
+  /** Called after a successful rejection; refetch project, quotation and stepper data here. */
+  onRejected: () => void | Promise<void>;
+}
+
+export default function RejectProjectDialog({
+  projectId,
+  projectStatus,
+  quotationId,
+  onRejected,
+}: Props) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  if (!canRejectProject(projectStatus)) return null;
+
+  async function confirm() {
+    setBusy(true);
+    try {
+      await rejectProject({ projectId, quotationId });
+      toast.success("Project rejected");
+      setOpen(false);
+      await onRejected();
+    } catch (err) {
+      // Leave the screen as it was; the dialog closes so the message is visible.
+      toast.error(err instanceof Error ? err.message : "Could not reject the project.");
+      setOpen(false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <AlertDialog open={open} onOpenChange={(o) => !busy && setOpen(o)}>
+      <AlertDialogTrigger asChild>
+        <Button variant="outline">
+          <X className="h-4 w-4 mr-1" />
+          Reject project
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Reject this project?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Rejecting stops the project. This cannot be undone from here.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
+            Cancel
+          </Button>
+          <Button variant="destructive" onClick={confirm} disabled={busy}>
+            {busy ? "Rejecting…" : "Reject project"}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}

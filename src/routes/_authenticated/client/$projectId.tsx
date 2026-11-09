@@ -4,10 +4,11 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { STATUS_LABEL, SERVICES } from "@/lib/services";
 import { toast } from "sonner";
-import { ArrowLeft, FileDown, MessageCircle, Check, X } from "lucide-react";
+import { ArrowLeft, FileDown, MessageCircle, Check } from "lucide-react";
 import { generateQuotationPdf } from "@/lib/pdf";
 import WhatsAppButton from "@/components/WhatsAppButton";
-import ProjectProgress from "@/components/ProjectProgress";
+import ProjectProgress, { inferReachedStatus } from "@/components/ProjectProgress";
+import RejectProjectDialog from "@/components/RejectProjectDialog";
 
 export const Route = createFileRoute("/_authenticated/client/$projectId")({  component: ProjectDetail,
 });
@@ -22,6 +23,8 @@ interface Project {
   image_urls: string[];
   client_id: string;
   engineer_id: string | null;
+  client_approved?: boolean | null;
+  scheduled_date?: string | null;
 }
 interface Quotation {
   id: string;
@@ -126,21 +129,17 @@ function ProjectDetail() {
     };
   }, [load]);
 
-  async function decide(status: "approved" | "rejected") {
+  async function approve() {
     if (!quote) return;
-    const { error } = await supabase.from("quotations").update({ status }).eq("id", quote.id);
+    const { error } = await supabase.from("quotations").update({ status: "approved" }).eq("id", quote.id);
     if (error) return toast.error(error.message);
     if (project) {
       await supabase
         .from("projects")
-        .update(
-        status === "approved"
-          ? { status: "approved", client_approved: true, client_approved_at: new Date().toISOString() }
-          : { status: "rejected" },
-      )
+        .update({ status: "approved", client_approved: true, client_approved_at: new Date().toISOString() })
         .eq("id", project.id);
     }
-    toast.success(`Quotation ${status}`);
+    toast.success("Quotation approved");
     load();
   }
 
@@ -203,7 +202,19 @@ function ProjectDetail() {
         />
       </div>
 
-      <ProjectProgress status={project.status} className="mt-5" />
+      <ProjectProgress
+        status={project.status}
+        reachedStatus={inferReachedStatus({ project, quotation: quote, inspections })}
+        className="mt-5"
+      />
+      <div className="mt-4 flex justify-end">
+        <RejectProjectDialog
+          projectId={project.id}
+          projectStatus={project.status}
+          quotationId={quote?.id ?? null}
+          onRejected={load}
+        />
+      </div>
 
       {project.description && <p className="mt-5 text-sm leading-relaxed">{project.description}</p>}
 
@@ -304,11 +315,7 @@ function ProjectDetail() {
             </div>
             {quote.status === "sent" && (
               <div className="border-t p-4 flex gap-2 justify-end">
-                <Button variant="outline" onClick={() => decide("rejected")}>
-                  <X className="h-4 w-4 mr-1" />
-                  Reject
-                </Button>
-                <Button onClick={() => decide("approved")}>
+                <Button onClick={approve}>
                   <Check className="h-4 w-4 mr-1" />
                   Approve
                 </Button>

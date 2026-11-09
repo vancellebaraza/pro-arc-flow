@@ -6,7 +6,7 @@ import { STATUS_LABEL, SERVICES } from "@/lib/services";
 import { toast } from "sonner";
 import { ArrowLeft, FileDown } from "lucide-react";
 import { generateQuotationPdf, generateWorksheetPdf } from "@/lib/pdf";
-import ProjectProgress from "@/components/ProjectProgress";
+import ProjectProgress, { inferReachedStatus } from "@/components/ProjectProgress";
 
 export const Route = createFileRoute("/_authenticated/project-viewer/$projectId")({
   component: ProjectViewerDetail,
@@ -20,6 +20,8 @@ interface Project {
   description: string | null;
   location: string | null;
   image_urls: string[];
+  client_approved?: boolean | null;
+  scheduled_date?: string | null;
 }
 interface Quotation {
   id: string;
@@ -78,7 +80,7 @@ function ProjectViewerDetail() {
   const load = useCallback(async () => {
     const { data: p } = await supabase
       .from("projects")
-      .select("id,title,service,status,description,location,image_urls")
+      .select("id,title,service,status,description,location,image_urls,client_approved,scheduled_date")
       .eq("id", projectId)
       .maybeSingle();
     setProject(p as Project | null);
@@ -234,7 +236,11 @@ function ProjectViewerDetail() {
         <p className="text-muted-foreground mt-1">{project.location}</p>
       </div>
 
-      <ProjectProgress status={project.status} className="mt-6" />
+      <ProjectProgress
+        status={project.status}
+        reachedStatus={inferReachedStatus({ project, quotation: quote, inspections })}
+        className="mt-6"
+      />
 
       {project.description && <p className="mt-6 text-sm leading-relaxed">{project.description}</p>}
 

@@ -14,10 +14,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { STATUS_LABEL, SERVICES, type ServiceKey } from "@/lib/services";
 import { toast } from "sonner";
-import { ArrowLeft, FileDown, MessageCircle, Check, X } from "lucide-react";
+import { ArrowLeft, FileDown, MessageCircle, Check } from "lucide-react";
 import { generateQuotationPdf } from "@/lib/pdf";
 import WhatsAppButton from "@/components/WhatsAppButton";
-import ProjectProgress from "@/components/ProjectProgress";
+import ProjectProgress, { inferReachedStatus } from "@/components/ProjectProgress";
+import RejectProjectDialog from "@/components/RejectProjectDialog";
 import DeleteProjectDialog from "@/components/DeleteProjectDialog";
 import { getRolesCached, getUserCached } from "@/lib/auth-cache";
 
@@ -34,6 +35,8 @@ interface Project {
   image_urls: string[];
   client_id: string;
   engineer_id: string | null;
+  client_approved?: boolean | null;
+  scheduled_date?: string | null;
 }
 interface Quotation {
   id: string;
@@ -171,20 +174,6 @@ function ProjectDetail() {
       setEditService(project.service as ServiceKey);
     }
   }, [project]);
-
-  async function decide(status: "approved" | "rejected") {
-    if (!quote) return;
-    const { error } = await supabase.from("quotations").update({ status }).eq("id", quote.id);
-    if (error) return toast.error(error.message);
-    if (project) {
-      await supabase
-        .from("projects")
-        .update({ status: status === "approved" ? "approved" : "rejected" })
-        .eq("id", project.id);
-    }
-    toast.success(`Quotation ${status}`);
-    load();
-  }
 
   async function handleEditSave() {
     if (!project || !editTitle.trim() || !editService) return;
@@ -326,7 +315,19 @@ function ProjectDetail() {
         </div>
       </div>
 
-      <ProjectProgress status={project.status} className="mt-5" />
+      <ProjectProgress
+        status={project.status}
+        reachedStatus={inferReachedStatus({ project, quotation: quote, inspections })}
+        className="mt-5"
+      />
+      <div className="mt-4 flex justify-end">
+        <RejectProjectDialog
+          projectId={project.id}
+          projectStatus={project.status}
+          quotationId={quote?.id ?? null}
+          onRejected={load}
+        />
+      </div>
 
       {project.description && <p className="mt-5 text-sm leading-relaxed">{project.description}</p>}
 
@@ -427,10 +428,6 @@ function ProjectDetail() {
             </div>
             {quote.status === "sent" && (
               <div className="border-t p-4 flex gap-2 justify-end">
-                <Button variant="outline" onClick={() => decide("rejected")}>
-                  <X className="h-4 w-4 mr-1" />
-                  Reject
-                </Button>
                 <ApproveEvidenceDialog quotationId={quote.id} projectId={project?.id ?? ""} onApproved={load} />
               </div>
             )}
