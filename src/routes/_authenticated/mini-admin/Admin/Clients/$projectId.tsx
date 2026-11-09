@@ -37,7 +37,6 @@ interface Project {
   image_urls: string[];
   client_id: string;
   engineer_id: string | null;
-  client_approved?: boolean | null;
   scheduled_date?: string | null;
 }
 interface Quotation {
@@ -49,6 +48,7 @@ interface Quotation {
   status: string;
   notes: string | null;
   created_at: string;
+  client_approved?: boolean | null;
 }
 interface Item {
   id: string;

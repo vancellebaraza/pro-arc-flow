@@ -25,8 +25,9 @@ const STAGES = [
  * inspections, the quotation, client approval and the scheduled date. Null-safe.
  */
 export function inferReachedStatus(input: {
-  project?: { status?: string | null; client_approved?: boolean | null; scheduled_date?: string | null } | null;
-  quotation?: { status?: string | null } | null;
+  project?: { status?: string | null; scheduled_date?: string | null } | null;
+  // client_approved lives on the quotation, not on the project row.
+  quotation?: { status?: string | null; client_approved?: boolean | null } | null;
   inspections?: Array<{ stage?: string | null }> | null;
 }): string {
   const { project, quotation } = input;
@@ -39,7 +40,7 @@ export function inferReachedStatus(input: {
   if (stages.includes("final")) return "in_progress";
   if (stages.includes("during")) return "in_progress";
   if (project?.scheduled_date) return "scheduled";
-  if (project?.client_approved || quotation?.status === "approved") return "approved";
+  if (quotation?.client_approved || quotation?.status === "approved") return "approved";
   if (quotation) return "quoted";
   if (inspections.length > 0) return "inspected";
   return "requested";

@@ -25,7 +25,6 @@ interface Project {
   image_urls: string[];
   client_id: string;
   engineer_id: string | null;
-  client_approved?: boolean | null;
   scheduled_date?: string | null;
 }
 interface Quotation {
@@ -37,6 +36,7 @@ interface Quotation {
   status: string;
   notes: string | null;
   created_at: string;
+  client_approved?: boolean | null;
 }
 interface Item {
   id: string;
@@ -140,12 +140,16 @@ function ProjectDetail() {
     // Project first: if it fails, the quotation is left untouched.
     const { error: projectError } = await supabase
       .from("projects")
-      .update({ status: "approved", client_approved: true, client_approved_at: new Date().toISOString() })
+      .update({ status: "approved" })
       .eq("id", project.id);
     if (projectError) return toast.error(projectError.message);
     const { error: quoteError } = await supabase
       .from("quotations")
-      .update({ status: "approved" })
+      .update({
+        status: "approved",
+        client_approved: true,
+        client_approved_at: new Date().toISOString(),
+      })
       .eq("id", quote.id);
     if (quoteError) {
       await load();
