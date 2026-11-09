@@ -309,6 +309,10 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
   }
 
   async function scheduleProject(r: Row) {
+    if (r.status === "rejected") {
+      toast.error("This project was rejected and is closed.");
+      return;
+    }
     const startDate = window.prompt("Schedule start date (YYYY-MM-DD)", "");
     if (startDate === null) return;
     const endDate = window.prompt("Schedule end date (YYYY-MM-DD)", "");
@@ -838,6 +842,8 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
                         variant="ghost"
                         className="h-9 w-9 px-0"
                         onClick={() => scheduleProject(r)}
+                        disabled={r.status === "rejected"}
+                        title={r.status === "rejected" ? "This project was rejected and is closed." : "Schedule"}
                       >
                         <Calendar className="h-4 w-4" />
                       </Button>

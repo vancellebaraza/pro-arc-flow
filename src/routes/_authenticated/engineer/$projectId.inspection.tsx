@@ -13,6 +13,8 @@ import { INSPECTION_STAGES, inspectionStageBlockedReason } from "@/lib/inspectio
 import { toast } from "sonner";
 import { ArrowLeft, Plus, Trash2, Save, FileDown, UploadCloud } from "lucide-react";
 import { getUserCached } from "@/lib/auth-cache";
+import RejectedNotice from "@/components/RejectedNotice";
+import { isRejectedProject } from "@/lib/projectState";
 
 export const Route = createFileRoute("/_authenticated/engineer/$projectId/inspection")({
   component: InspectionPage,
@@ -309,6 +311,22 @@ function InspectionPage() {
       
     });
     doc.save(`${projectTitle}-Inspection-Report.pdf`);
+  }
+
+  if (isRejectedProject(projectStatus)) {
+    return (
+      <div className="fade-in pb-24">
+        <Link
+          to="/engineer/$projectId"
+          params={{ projectId }}
+          className="inline-flex items-center text-sm text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeft className="h-4 w-4 mr-1" />
+          Back to project
+        </Link>
+        <RejectedNotice className="mt-4" />
+      </div>
+    );
   }
 
   return (

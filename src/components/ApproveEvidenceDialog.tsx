@@ -41,6 +41,13 @@ export default function ApproveEvidenceDialog({ quotationId, projectId, onApprov
 
       const { data: userData } = await getUserCached();
 
+      // Project first: if it fails (e.g. the project was rejected), the quotation is left untouched.
+      const { error: pErr } = await supabase
+        .from("projects")
+        .update({ status: "approved" })
+        .eq("id", projectId);
+      if (pErr) throw pErr;
+
       const { error: qErr } = await supabase
         .from("quotations")
         .update({
@@ -53,12 +60,6 @@ export default function ApproveEvidenceDialog({ quotationId, projectId, onApprov
         .eq("id", quotationId);
       if (qErr) throw qErr;
 
-      const { error: pErr } = await supabase
-        .from("projects")
-        .update({ status: "approved" })
-        .eq("id", projectId);
-      if (pErr) throw pErr;
-
       toast.success("Quotation approved");
       setOpen(false);
       setFile(null);
@@ -67,6 +68,7 @@ export default function ApproveEvidenceDialog({ quotationId, projectId, onApprov
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       toast.error(`Could not approve: ${msg}`);
+      onApproved();
     } finally {
       setBusy(false);
     }

@@ -8,6 +8,8 @@ import { ArrowLeft, FileDown, MessageCircle, Check } from "lucide-react";
 import { generateQuotationPdf } from "@/lib/pdf";
 import WhatsAppButton from "@/components/WhatsAppButton";
 import ProjectProgress, { inferReachedStatus } from "@/components/ProjectProgress";
+import RejectedNotice from "@/components/RejectedNotice";
+import { isRejectedProject } from "@/lib/projectState";
 import RejectProjectDialog from "@/components/RejectProjectDialog";
 
 export const Route = createFileRoute("/_authenticated/client/$projectId")({  component: ProjectDetail,
@@ -130,17 +132,27 @@ function ProjectDetail() {
   }, [load]);
 
   async function approve() {
-    if (!quote) return;
-    const { error } = await supabase.from("quotations").update({ status: "approved" }).eq("id", quote.id);
-    if (error) return toast.error(error.message);
-    if (project) {
-      await supabase
-        .from("projects")
-        .update({ status: "approved", client_approved: true, client_approved_at: new Date().toISOString() })
-        .eq("id", project.id);
+    if (!quote || !project) return;
+    if (isRejectedProject(project.status)) {
+      toast.error("This project was rejected and is closed.");
+      return;
+    }
+    // Project first: if it fails, the quotation is left untouched.
+    const { error: projectError } = await supabase
+      .from("projects")
+      .update({ status: "approved", client_approved: true, client_approved_at: new Date().toISOString() })
+      .eq("id", project.id);
+    if (projectError) return toast.error(projectError.message);
+    const { error: quoteError } = await supabase
+      .from("quotations")
+      .update({ status: "approved" })
+      .eq("id", quote.id);
+    if (quoteError) {
+      await load();
+      return toast.error(quoteError.message);
     }
     toast.success("Quotation approved");
-    load();
+    await load();
   }
 
   async function downloadPdf() {
@@ -172,6 +184,7 @@ function ProjectDetail() {
 
   if (loading) return <div className="p-6 text-sm text-muted-foreground">Loading…</div>;
   if (!project) return <div className="p-6 text-sm">Project not found.</div>;
+  const rejected = isRejectedProject(project.status);
   const svc = SERVICES.find((s) => s.key === project.service);
   const waText = `FusionPro — Project: ${project.title} (${STATUS_LABEL[project.status] ?? project.status}). Reference: ${project.id.slice(0, 8)}`;
 
@@ -207,6 +220,7 @@ function ProjectDetail() {
         reachedStatus={inferReachedStatus({ project, quotation: quote, inspections })}
         className="mt-5"
       />
+      {rejected && <RejectedNotice className="mt-4" />}
       <div className="mt-4 flex justify-end">
         <RejectProjectDialog
           projectId={project.id}
@@ -313,7 +327,7 @@ function ProjectDetail() {
                 Grand total: <strong>{Number(quote.grand_total).toFixed(2)}</strong>
               </div>
             </div>
-            {quote.status === "sent" && (
+            {quote.status === "sent" && !rejected && (
               <div className="border-t p-4 flex gap-2 justify-end">
                 <Button onClick={approve}>
                   <Check className="h-4 w-4 mr-1" />
@@ -321,9 +335,9 @@ function ProjectDetail() {
                 </Button>
               </div>
             )}
-            {quote.status !== "sent" && (
+            {(quote.status !== "sent" || rejected) && (
               <div className="border-t p-3 text-sm text-muted-foreground text-right capitalize">
-                Status: {quote.status}
+                Status: {rejected ? "rejected" : quote.status}
               </div>
             )}
           </div>

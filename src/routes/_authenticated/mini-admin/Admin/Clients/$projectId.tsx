@@ -18,6 +18,8 @@ import { ArrowLeft, FileDown, MessageCircle, Check } from "lucide-react";
 import { generateQuotationPdf } from "@/lib/pdf";
 import WhatsAppButton from "@/components/WhatsAppButton";
 import ProjectProgress, { inferReachedStatus } from "@/components/ProjectProgress";
+import RejectedNotice from "@/components/RejectedNotice";
+import { isRejectedProject } from "@/lib/projectState";
 import RejectProjectDialog from "@/components/RejectProjectDialog";
 import DeleteProjectDialog from "@/components/DeleteProjectDialog";
 import { getRolesCached, getUserCached } from "@/lib/auth-cache";
@@ -229,6 +231,7 @@ function ProjectDetail() {
 
   if (loading) return <div className="p-6 text-sm text-muted-foreground">Loading…</div>;
   if (!project) return <div className="p-6 text-sm">Project not found.</div>;
+  const rejected = isRejectedProject(project.status);
   const svc = SERVICES.find((s) => s.key === project.service);
   const waText = `FusionPro — Project: ${project.title} (${STATUS_LABEL[project.status] ?? project.status}). Reference: ${project.id.slice(0, 8)}`;
 
@@ -320,6 +323,7 @@ function ProjectDetail() {
         reachedStatus={inferReachedStatus({ project, quotation: quote, inspections })}
         className="mt-5"
       />
+      {rejected && <RejectedNotice className="mt-4" />}
       <div className="mt-4 flex justify-end">
         <RejectProjectDialog
           projectId={project.id}
@@ -426,14 +430,14 @@ function ProjectDetail() {
                 Grand total: <strong>{Number(quote.grand_total).toFixed(2)}</strong>
               </div>
             </div>
-            {quote.status === "sent" && (
+            {quote.status === "sent" && !rejected && (
               <div className="border-t p-4 flex gap-2 justify-end">
                 <ApproveEvidenceDialog quotationId={quote.id} projectId={project?.id ?? ""} onApproved={load} />
               </div>
             )}
-            {quote.status !== "sent" && (
+            {(quote.status !== "sent" || rejected) && (
               <div className="border-t p-3 text-sm text-muted-foreground text-right capitalize">
-                Status: {quote.status}
+                Status: {rejected ? "rejected" : quote.status}
               </div>
             )}
           </div>

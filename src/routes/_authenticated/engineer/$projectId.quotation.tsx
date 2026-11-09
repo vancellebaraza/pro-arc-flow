@@ -10,6 +10,8 @@ import { SERVICES, BANK_DETAILS } from "@/lib/services";
 import { toast } from "sonner";
 import { ArrowLeft, Plus, Trash2, Save, FileDown, Send } from "lucide-react";
 import { getUserCached } from "@/lib/auth-cache";
+import RejectedNotice from "@/components/RejectedNotice";
+import { isRejectedProject } from "@/lib/projectState";
 
 export const Route = createFileRoute("/_authenticated/engineer/$projectId/quotation")({
   component: QuotationPage,
@@ -54,17 +56,19 @@ function QuotationPage() {
   const [labour, setLabour] = useState(0);
   const [status, setStatus] = useState<string>("draft");
   const [saving, setSaving] = useState(false);
+  const [projectStatus, setProjectStatus] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const { data: p } = await supabase
       .from("projects")
-      .select("title,location,service")
+      .select("title,location,service,status")
       .eq("id", projectId)
       .maybeSingle();
     if (p) {
       setProjectTitle(p.title);
       setProjectLocation(p.location ?? "");
       setProjectService(p.service);
+      setProjectStatus(p.status ?? null);
     }
     const { data: settings } = await supabase
       .from("company_settings")
@@ -162,6 +166,10 @@ const vatAmount = vatableAmount * (vatRate / 100);
 const grandTotal = vatableAmount + vatAmount;
 
   async function save(newStatus?: "draft" | "sent") {
+    if (isRejectedProject(projectStatus)) {
+      toast.error("This project was rejected and is closed.");
+      return;
+    }
     setSaving(true);
     try {
       const { data: u } = await getUserCached();
@@ -216,12 +224,19 @@ const grandTotal = vatableAmount + vatAmount;
         const { error } = await (supabase.from("quotation_items") as any).insert(rows);
         if (error) throw error;
       }
+      const prevStatus = status;
       if (newStatus) setStatus(newStatus);
       if (newStatus === "sent") {
-        await supabase
+        const { error: projectError } = await supabase
           .from("projects")
           .update({ status: "quoted" as const })
           .eq("id", projectId);
+        if (projectError) {
+          // Do not leave the quotation marked as sent when the project could not move on.
+          await supabase.from("quotations").update({ status: prevStatus }).eq("id", qid!);
+          setStatus(prevStatus);
+          throw projectError;
+        }
       }
       toast.success(newStatus === "sent" ? "Quotation sent to client" : "Saved");
     } catch (e) {
@@ -266,6 +281,22 @@ const grandTotal = vatableAmount + vatAmount;
       toast.error(e instanceof Error ? e.message : "Failed to generate PDF");
     }
      
+  }
+
+  if (isRejectedProject(projectStatus)) {
+    return (
+      <div className="fade-in pb-24">
+        <Link
+          to="/engineer/$projectId"
+          params={{ projectId }}
+          className="inline-flex items-center text-sm text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeft className="h-4 w-4 mr-1" />
+          Back to project
+        </Link>
+        <RejectedNotice className="mt-4" />
+      </div>
+    );
   }
 
   return (

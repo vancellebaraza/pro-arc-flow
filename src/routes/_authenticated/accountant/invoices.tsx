@@ -273,6 +273,10 @@ function InvoicesPage() {
   }
 
   function openCreateDialog(quotation: ApprovableQuotation) {
+    if (quotation.project_status === "rejected") {
+      toast.error("This project was rejected and is closed.");
+      return;
+    }
     setCreating(quotation);
     setDueDate("");
   }
@@ -618,13 +622,19 @@ function InvoicesPage() {
                       flagged: q.do_not_invoice,
                       reason: q.do_not_invoice_reason,
                     })}
-                    <Button
-                      className="flex-1 sm:flex-none"
-                      onClick={() => openCreateDialog(q)}
-                      disabled={q.do_not_invoice}
-                    >
-                      Create invoice
-                    </Button>
+                    {q.project_status === "rejected" ? (
+                      <span className="px-2 text-sm font-medium text-destructive">
+                        Project rejected - cannot be invoiced
+                      </span>
+                    ) : (
+                      <Button
+                        className="flex-1 sm:flex-none"
+                        onClick={() => openCreateDialog(q)}
+                        disabled={q.do_not_invoice}
+                      >
+                        Create invoice
+                      </Button>
+                    )}
                   </div>
                 </div>
               ))}

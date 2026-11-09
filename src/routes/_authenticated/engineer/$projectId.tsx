@@ -17,6 +17,8 @@ import { toast } from "sonner";
 import WhatsAppButton from "@/components/WhatsAppButton";
 import { generateProjectPdf } from "@/lib/pdf";
 import { getUserCached } from "@/lib/auth-cache";
+import RejectedNotice from "@/components/RejectedNotice";
+import { isRejectedProject } from "@/lib/projectState";
 
 export const Route = createFileRoute("/_authenticated/engineer/$projectId")({
   component: EngineerProjectHub,
@@ -53,9 +55,20 @@ function EngineerProjectHub() {
   async function claim() {
     const { data: u } = await getUserCached();
     if (!u.user || !project) return;
-    await supabase.from("projects").update({ engineer_id: u.user.id }).eq("id", project.id);
+    if (isRejectedProject(project.status)) {
+      toast.error("This project was rejected and is closed.");
+      return;
+    }
+    const { error } = await supabase
+      .from("projects")
+      .update({ engineer_id: u.user.id })
+      .eq("id", project.id);
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
     toast.success("Assigned to you");
-    load();
+    await load();
   }
 
   if (loading) return <div className="p-6 text-sm text-muted-foreground">Loading…</div>;
@@ -138,7 +151,7 @@ function EngineerProjectHub() {
           <p className="mt-1 text-sm text-muted-foreground">{project.location ?? "—"}</p>
         </div>
         <div className="flex gap-2 flex-wrap">
-          {!project.engineer_id && (
+          {!project.engineer_id && !isRejectedProject(project.status) && (
             <Button size="sm" onClick={claim}>
               Assign to me
             </Button>
@@ -174,8 +187,16 @@ function EngineerProjectHub() {
         Each form opens in its own page so you have room to work.
       </p>
 
+      {isRejectedProject(project.status) && <RejectedNotice className="mt-4" />}
+
       <ul className="mt-4 grid gap-3 sm:grid-cols-2">
-        {tools.map((t) => (
+        {tools
+          .filter(
+            (t) =>
+              !isRejectedProject(project.status) ||
+              !(t.to.endsWith("/inspection") || t.to.endsWith("/quotation")),
+          )
+          .map((t) => (
           <li key={t.to}>
             <Link
               to={t.to}

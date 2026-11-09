@@ -64,7 +64,7 @@ interface PendingQuoteRow {
   project_id: string;
   grand_total: number;
   status: string;
-  project: { title: string };
+  project: { title: string; status?: string | null } | null;
 }
 
 interface ProjectQueryRow {
@@ -162,7 +162,7 @@ function AdminHome() {
         supabase.from("project_vendor_assignments").select("project_id,cost"),
         supabase
           .from("quotations")
-          .select("id,project_id,grand_total,status, project:projects(title)")
+          .select("id,project_id,grand_total,status, project:projects(title,status)")
           .eq("status", "sent"),
       ]);
 
@@ -217,7 +217,9 @@ function AdminHome() {
           ...row,
           vendor_cost: vendorCostMap[row.id] ?? 0,
         })),
-        pendingQuotes: (quotations ?? []) as PendingQuoteRow[],
+        pendingQuotes: ((quotations ?? []) as PendingQuoteRow[]).filter(
+          (quotation) => quotation.project?.status !== "rejected",
+        ),
       };
     },
   });
@@ -297,13 +299,17 @@ function AdminHome() {
   }
 
   async function schedule(p: Row) {
+    if (p.status === "rejected") {
+      toast.error("This project was rejected and is closed.");
+      return;
+    }
     const startDate = window.prompt("Schedule start date (YYYY-MM-DD)", p.scheduled_date ?? "");
     if (startDate === null) return;
 
     const endDate = window.prompt("Schedule end date (YYYY-MM-DD)", p.scheduled_end_date ?? "");
     if (endDate === null) return;
 
-    await supabase
+    const { error } = await supabase
       .from("projects")
       .update({
         scheduled_date: startDate.trim() || null,
@@ -311,8 +317,9 @@ function AdminHome() {
         status: "scheduled",
       })
       .eq("id", p.id);
+    if (error) return toast.error(error.message);
     toast.success("Schedule updated");
-    load();
+    await load();
   }
 
   function exportSheet() {

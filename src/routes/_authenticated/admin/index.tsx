@@ -135,7 +135,7 @@ type PendingQuote = {
   project_id: string;
   grand_total: number;
   status: string;
-  project: { title: string };
+  project: { title: string; status?: string | null } | null;
 };
 
 type DashboardData = {
@@ -187,7 +187,7 @@ function AdminHome() {
         supabase.from("project_vendor_assignments").select("project_id,cost"),
         supabase
           .from("quotations")
-          .select("id,project_id,grand_total,status, project:projects(title)")
+          .select("id,project_id,grand_total,status, project:projects(title,status)")
           .eq("status", "sent"),
         supabase
           .from("project_vendor_assignments")
@@ -258,7 +258,9 @@ function AdminHome() {
           ...row,
           vendor_cost: vendorCostMap[row.id] ?? 0,
         })),
-        pendingQuotes: (q ?? []) as PendingQuote[],
+        pendingQuotes: ((q ?? []) as PendingQuote[]).filter(
+          (quote) => quote.project?.status !== "rejected",
+        ),
         pendingVendorAssignments,
       };
     },
@@ -300,10 +302,22 @@ function AdminHome() {
   }, []);
 
   async function approveQuote(qid: string, pid: string) {
-    await supabase.from("quotations").update({ status: "approved" }).eq("id", qid);
-    await supabase.from("projects").update({ status: "approved" }).eq("id", pid);
+    // Project first: if it fails, the quotation is left untouched.
+    const { error: projectError } = await supabase
+      .from("projects")
+      .update({ status: "approved" })
+      .eq("id", pid);
+    if (projectError) return toast.error(projectError.message);
+    const { error: quoteError } = await supabase
+      .from("quotations")
+      .update({ status: "approved" })
+      .eq("id", qid);
+    if (quoteError) {
+      await load();
+      return toast.error(quoteError.message);
+    }
     toast.success("Quotation approved");
-    load();
+    await load();
   }
 
   function handleDeleted(projectId: string) {
@@ -347,13 +361,17 @@ function AdminHome() {
   }
 
   async function schedule(p: Row) {
+    if (p.status === "rejected") {
+      toast.error("This project was rejected and is closed.");
+      return;
+    }
     const startDate = window.prompt("Schedule start date (YYYY-MM-DD)", p.scheduled_date ?? "");
     if (startDate === null) return;
 
     const endDate = window.prompt("Schedule end date (YYYY-MM-DD)", p.scheduled_end_date ?? "");
     if (endDate === null) return;
 
-    await supabase
+    const { error } = await supabase
       .from("projects")
       .update({
         scheduled_date: startDate.trim() || null,
@@ -361,8 +379,9 @@ function AdminHome() {
         status: "scheduled",
       })
       .eq("id", p.id);
+    if (error) return toast.error(error.message);
     toast.success("Schedule updated");
-    load();
+    await load();
   }
 
   async function updateVendorAssignmentStatus(id: string, status: "approved" | "rejected") {

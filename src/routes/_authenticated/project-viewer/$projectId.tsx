@@ -6,6 +6,8 @@ import { STATUS_LABEL, SERVICES } from "@/lib/services";
 import { toast } from "sonner";
 import { ArrowLeft, FileDown } from "lucide-react";
 import { generateQuotationPdf, generateWorksheetPdf } from "@/lib/pdf";
+import RejectedNotice from "@/components/RejectedNotice";
+import { isRejectedProject } from "@/lib/projectState";
 import ProjectProgress, { inferReachedStatus } from "@/components/ProjectProgress";
 
 export const Route = createFileRoute("/_authenticated/project-viewer/$projectId")({
@@ -241,6 +243,7 @@ function ProjectViewerDetail() {
         reachedStatus={inferReachedStatus({ project, quotation: quote, inspections })}
         className="mt-6"
       />
+      {isRejectedProject(project.status) && <RejectedNotice className="mt-4" />}
 
       {project.description && <p className="mt-6 text-sm leading-relaxed">{project.description}</p>}
 
