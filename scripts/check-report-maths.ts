@@ -1,7 +1,21 @@
 // Sample-data checks for the Trial Balance (From date) and the itemised Profit & Loss maths.
 // Run: npx esbuild scripts/check-report-maths.ts --bundle --platform=node --outfile=%TEMP%/check.cjs && node %TEMP%/check.cjs
 import { balancesFor, statementsOf, type LedgerAccountInfo, type LedgerLine } from "../src/lib/reportSums";
+import { matchesInvoiceSearch } from "../src/lib/invoiceSearch";
 import { buildTrialBalance } from "../src/lib/trialBalance";
+
+// The ORIGINAL Trial Balance calculation, copied from main before this branch, for comparison.
+const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+function originalTrialBalance(accs: LedgerAccountInfo[], ls: LedgerLine[], asAt: string, showZero: boolean) {
+  const rows = balancesFor(accs, ls, { to: asAt })
+    .map((b) => {
+      const net = round2(b.debit - b.credit);
+      return { id: b.id, code: b.code, name: b.name, debit: net > 0 ? net : 0, credit: net < 0 ? Math.abs(net) : 0, net, isActive: b.isActive };
+    })
+    .filter((r) => (r.isActive || r.net !== 0) && (showZero || r.net !== 0));
+  const totals = rows.reduce((acc, b) => ({ debit: round2(acc.debit + b.debit), credit: round2(acc.credit + b.credit) }), { debit: 0, credit: 0 });
+  return { rows, totals, diff: round2(totals.debit - totals.credit) };
+}
 import { buildPlItems, checkAccount, groupItemsByAccount, type PlRawLine } from "../src/lib/plDetail";
 
 let failed = 0;
@@ -42,52 +56,35 @@ for (let e = 0; e < 400; e++) {
   lines.push({ account_id: b.id, entry_date: date, debit: 0, credit: cents });
 }
 
-// ---- 1. From empty: closing equals what the Trial Balance showed before (as at To)
+// ---- 1. From empty: identical to the original Trial Balance, row by row
 const today = "2026-11-09";
-{
-  const old = balancesFor(accounts, lines, { to: today }).map((b) => {
-    const net = Math.round((b.debit - b.credit + Number.EPSILON) * 100) / 100;
-    return { id: b.id, isActive: b.isActive, net };
-  });
-  const oldShown = old.filter((r) => r.isActive || r.net !== 0);
-  const tb = buildTrialBalance(accounts, lines, { from: "", to: today, showZero: true });
-  check("From empty: same accounts shown as before", tb.rows.length === oldShown.length, `${tb.rows.length} vs ${oldShown.length}`);
-  let same = true;
-  for (const r of tb.rows) {
-    const o = oldShown.find((x) => x.id === r.id);
-    if (!o || Math.round(o.net * 100) !== r.closingNet) same = false;
-    if (r.openingNet !== 0) same = false;
+for (const showZero of [true, false]) {
+  for (const asAt of [today, "2026-06-30", "2026-01-01", "2025-12-31", ""]) {
+    const old = originalTrialBalance(accounts, lines, asAt, showZero);
+    const now = buildTrialBalance(accounts, lines, { from: "", to: asAt }, showZero);
+    check(`From empty equals the original (showZero=${showZero}, to=${asAt || "open"}): rows`, JSON.stringify(now.rows) === JSON.stringify(old.rows));
+    check(`From empty equals the original (showZero=${showZero}, to=${asAt || "open"}): totals and diff`, JSON.stringify(now.totals) === JSON.stringify(old.totals) && now.diff === old.diff);
+    check(`From empty balances (showZero=${showZero}, to=${asAt || "open"})`, now.diff === 0);
   }
-  check("From empty: closing equals old net per account and opening is zero", same);
-  const oldDr = oldShown.reduce((s, r) => s + (r.net > 0 ? Math.round(r.net * 100) : 0), 0);
-  const oldCr = oldShown.reduce((s, r) => s + (r.net < 0 ? -Math.round(r.net * 100) : 0), 0);
-  check("From empty: closing Dr/Cr totals equal old totals", tb.totals.closingDr === oldDr && tb.totals.closingCr === oldCr);
-  check("From empty: all three checks balance", tb.checks.ok && tb.checks.opening === 0);
 }
 
-// ---- 2. With a From date: opening + debits - credits = closing; checks balance
-for (const [from, to] of [["2026-03-01", "2026-06-30"], ["2026-07-01", ""], ["2026-01-01", "2026-01-31"], ["2026-12-01", "2026-12-31"]] as const) {
-  const tb = buildTrialBalance(accounts, lines, { from, to, showZero: true });
-  let eq = true;
-  for (const r of tb.rows) if (r.openingNet + r.periodDebit - r.periodCredit !== r.closingNet) eq = false;
-  check(`opening + debits - credits = closing (${from}..${to || "open"})`, eq);
-  check(`all three checks balance (${from}..${to || "open"})`, tb.checks.ok, JSON.stringify(tb.checks));
-  // closing at To equals the From-less closing at To (balances carry forward unchanged)
-  const whole = buildTrialBalance(accounts, lines, { from: "", to, showZero: true });
-  const wholeById = new Map(whole.rows.map((r) => [r.id, r.closingNet]));
-  let carry = true;
-  for (const r of tb.rows) if ((wholeById.get(r.id) ?? 0) !== r.closingNet) carry = false;
-  check(`closing equals the no-From closing at the same To (${from}..${to || "open"})`, carry);
-  // hidden accounts have no opening and no movement
-  const shown = new Set(tb.rows.map((r) => r.id));
-  const hiddenOk = accounts.every((a) => {
-    if (shown.has(a.id)) return true;
-    const own = lines.filter((l) => l.account_id === a.id);
-    const open = own.filter((l) => l.entry_date < from).reduce((s, l) => s + l.debit - l.credit, 0);
-    const mv = own.filter((l) => l.entry_date >= from && (!to || l.entry_date <= to)).length;
-    return open === 0 && mv === 0;
-  });
-  check(`accounts with no opening and no movement are hidden (${from}..${to || "open"})`, hiddenOk);
+// ---- 2. From set: only lines From..To count, totals still balance
+for (const [from, to] of [["2026-03-01", "2026-06-30"], ["2026-07-01", ""], ["2026-01-01", "2026-01-31"], ["2026-12-01", "2026-12-31"], ["2026-05-15", "2026-05-15"]] as const) {
+  const tb = buildTrialBalance(accounts, lines, { from, to }, true);
+  check(`From set balances (${from}..${to || "open"})`, tb.diff === 0, `diff ${tb.diff}`);
+  // each net equals debit minus credit of that account's lines inside the range, in integer cents
+  let netsOk = true;
+  for (const r of tb.rows) {
+    const own = lines.filter((l) => l.account_id === r.id && l.entry_date >= from && (!to || l.entry_date <= to));
+    const cents = own.reduce((sum, l) => sum + l.debit - l.credit, 0);
+    if (Math.round(r.net * 100) !== cents) netsOk = false;
+    // positive in Debit, negative in Credit
+    if (cents > 0 && !(Math.round(r.debit * 100) === cents && r.credit === 0)) netsOk = false;
+    if (cents < 0 && !(Math.round(r.credit * 100) === -cents && r.debit === 0)) netsOk = false;
+  }
+  check(`From set: net per account uses only lines in the range (${from}..${to || "open"})`, netsOk);
+  const hidden = buildTrialBalance(accounts, lines, { from, to }, false);
+  check(`From set: zero-balance accounts are hidden when the switch is off (${from}..${to || "open"})`, hidden.rows.every((r) => r.net !== 0) && hidden.diff === 0);
 }
 
 // ---- 3. Date edges are inclusive, and compare as plain strings
@@ -101,26 +98,18 @@ for (const [from, to] of [["2026-03-01", "2026-06-30"], ["2026-07-01", ""], ["20
     { account_id: "y", entry_date: d, debit: 0, credit: c },
   ];
   const ls = [...l("2026-04-30", 100), ...l("2026-05-01", 200), ...l("2026-05-31", 400), ...l("2026-06-01", 800)];
-  const tb = buildTrialBalance(acc, ls, { from: "2026-05-01", to: "2026-05-31", showZero: true });
+  const tb = buildTrialBalance(acc, ls, { from: "2026-05-01", to: "2026-05-31" }, true);
   const x = tb.rows.find((r) => r.id === "x")!;
-  check("day before From goes to opening only", x.openingNet === 100);
-  check("From date itself and To date itself are in the period", x.periodDebit === 600);
-  check("day after To is excluded", x.closingNet === 700);
-  check("edge sample balances", tb.checks.ok);
+  check("From and To dates themselves are included; the day before From and after To are not", Math.round(x.net * 100) === 600);
+  check("edge sample balances", tb.diff === 0);
 }
 
-// ---- 4. An unbalanced ledger raises the right check
+// ---- 4. An unbalanced ledger is flagged
 {
   const acc: LedgerAccountInfo[] = [{ id: "x", code: "1000", name: "X", type: "asset", is_active: true }];
-  const ls: LedgerLine[] = [
-    { account_id: "x", entry_date: "2026-01-10", debit: 500, credit: 0 },
-    { account_id: "x", entry_date: "2026-03-10", debit: 300, credit: 0 },
-  ];
-  const tb = buildTrialBalance(acc, ls, { from: "2026-02-01", to: "", showZero: true });
-  check("unbalanced opening is flagged", tb.checks.opening === 500);
-  check("unbalanced period is flagged", tb.checks.period === 300);
-  check("unbalanced closing is flagged", tb.checks.closing === 800);
-  check("ok is false", !tb.checks.ok);
+  const ls: LedgerLine[] = [{ account_id: "x", entry_date: "2026-03-10", debit: 300, credit: 0 }];
+  const tb = buildTrialBalance(acc, ls, { from: "2026-02-01", to: "" }, true);
+  check("unbalanced ledger shows a non-zero difference (debits exceed credits)", tb.diff === 3);
 }
 
 // ---- 5. P&L items add up to account totals
@@ -186,6 +175,19 @@ for (const [from, to] of [["2026-03-01", "2026-06-30"], ["2026-07-01", ""], ["20
   const edge = groupItemsByAccount(ritems, { from: "2026-02-02", to: "2026-02-02" });
   check("date edges are inclusive for items", edge.get("e")?.length === 2);
   check("items sorted by date then line id", rgroup.get("e")!.map((i) => i.lineId).join() === "r1,r2,r3");
+}
+
+// ---- 6. Pending quotations are found by the invoices search (job no., title, location, client, quote no.)
+{
+  const pending = { invoice_number: "Q-0042", total: 11600, job_number: "JOB-117", project_title: "Roof repair", site_location: "Syokimau, Mombasa Rd", client_name: "Acme Ltd" };
+  check("search finds a pending quotation by job number", matchesInvoiceSearch(pending, "job-117"));
+  check("search finds a pending quotation by title", matchesInvoiceSearch(pending, "roof"));
+  check("search finds a pending quotation by location", matchesInvoiceSearch(pending, "syokimau"));
+  check("search finds a pending quotation by client", matchesInvoiceSearch(pending, "acme"));
+  check("search finds a pending quotation by quotation number", matchesInvoiceSearch(pending, "q-0042"));
+  check("every word must match", !matchesInvoiceSearch(pending, "roof nairobi"));
+  check("missing fields (null) do not break search", matchesInvoiceSearch({ invoice_number: "", total: 0, job_number: null, project_title: null, site_location: null, client_name: null }, ""));
+  check("null fields never match the text 'null'", !matchesInvoiceSearch({ invoice_number: "", total: 0, job_number: null, project_title: null, site_location: null, client_name: null }, "null"));
 }
 
 console.log(`${passed} passed, ${failed} failed`);

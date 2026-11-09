@@ -19,7 +19,7 @@ import { loadAging as loadAgingData, loadLedgerLines, type AgingRow } from "@/li
 import { ReportDateBar } from "@/components/accountant/ReportDateBar";
 import { ProjectProfitReport } from "@/components/accountant/ProjectProfitReport";
 import { PlDetailControls, PlSection } from "@/components/accountant/ProfitLossDetail";
-import { balanceLabel, formatDay, money, nairobiToday, periodLabel } from "@/lib/generalLedger";
+import { formatDay, nairobiToday, periodLabel } from "@/lib/generalLedger";
 import { buildTrialBalance } from "@/lib/trialBalance";
 import { groupItemsByAccount, type PlItem } from "@/lib/plDetail";
 import { loadPlItems } from "@/lib/plDetailData";
@@ -355,11 +355,19 @@ function ReportsPage() {
     }
   }
 
-  // Trial Balance for a period, in integer cents. Opening = every line dated before From (nothing
-  // when From is empty); period = lines from From to To inclusive; closing = opening + period.
-  // Balances carry forward as they are: revenue and expenses are not netted into retained earnings.
-  const tb = useMemo(
-    () => buildTrialBalance(ledgerAccounts, ledgerLines, { from: tbFrom, to: tbTo, showZero }),
+  const tbHeading = tbFrom
+    ? periodLabel(tbFrom, tbTo)
+    : tbTo
+      ? `As at ${formatDay(tbTo)}`
+      : "All time";
+
+  // Trial Balance: net per account for the lines dated From to To (From empty = everything up to
+  // To). Debit minus credit, positive goes in Debit, negative in Credit, and an exact zero is shown
+  // in Debit. Everything is rounded to cents before it is summed. Inactive accounts only appear
+  // while they still carry a balance. The arithmetic lives in lib/trialBalance.ts.
+  const { rows: trialBalanceRows, totals: trialBalanceTotals, diff: trialBalanceDiff } = useMemo(
+    () =>
+      buildTrialBalance(ledgerAccounts, ledgerLines, { from: tbFrom, to: tbTo }, showZero),
     [ledgerAccounts, ledgerLines, tbFrom, tbTo, showZero],
   );
 
@@ -466,51 +474,24 @@ function ReportsPage() {
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <CardTitle>Trial Balance</CardTitle>
-                    <p className="mt-1 text-sm text-muted-foreground" data-testid="tb-range">
-                      {tbFrom
-                        ? `From ${formatDay(tbFrom)} ${tbTo ? `to ${formatDay(tbTo)}` : "onwards"}`
-                        : tbTo
-                          ? `All time, as at ${formatDay(tbTo)}`
-                          : "All time"}
-                    </p>
+                    <p className="mt-1 text-sm text-muted-foreground">{tbHeading}</p>
                   </div>
                   <CsvButton
-                    name={`trial-balance-${tbFrom || "start"}-to-${tbTo || "latest"}`}
-                    headers={[
-                      "Code",
-                      "Account",
-                      "Type",
-                      "Opening balance",
-                      "Period debits",
-                      "Period credits",
-                      "Closing balance Dr",
-                      "Closing balance Cr",
-                    ]}
+                    name={
+                      tbFrom
+                        ? `trial-balance-${tbFrom}-to-${tbTo || "latest"}`
+                        : `trial-balance-as-at-${tbTo || "all-time"}`
+                    }
+                    headers={["Code", "Account", "Debit", "Credit"]}
                     rows={[
-                      ...tb.rows.map((r) => [
+                      ...trialBalanceRows.map((r) => [
                         r.code,
                         r.name,
-                        r.type,
-                        r.openingNet === 0
-                          ? "0.00"
-                          : `${(Math.abs(r.openingNet) / 100).toFixed(2)} ${r.openingNet > 0 ? "Dr" : "Cr"}`,
-                        (r.periodDebit / 100).toFixed(2),
-                        (r.periodCredit / 100).toFixed(2),
-                        r.closingNet < 0 ? "" : (r.closingDr / 100).toFixed(2),
-                        r.closingNet < 0 ? (r.closingCr / 100).toFixed(2) : "",
+                        r.net < 0 ? "" : r.debit,
+                        r.net < 0 ? r.credit : "",
                       ]),
-                      [
-                        "",
-                        "Total",
-                        "",
-                        `${(tb.totals.openingDr / 100).toFixed(2)} Dr / ${(tb.totals.openingCr / 100).toFixed(2)} Cr`,
-                        (tb.totals.periodDebit / 100).toFixed(2),
-                        (tb.totals.periodCredit / 100).toFixed(2),
-                        (tb.totals.closingDr / 100).toFixed(2),
-                        (tb.totals.closingCr / 100).toFixed(2),
-                      ],
-                      ["", `From ${tbFrom || "start"}`, "", "", "", "", "", ""],
-                      ["", `To ${tbTo || "latest"}`, "", "", "", "", "", ""],
+                      ["", "Total", trialBalanceTotals.debit, trialBalanceTotals.credit],
+                      ["", tbFrom ? `Period ${tbFrom} to ${tbTo || "latest"}` : `As at ${tbTo || "all time"}`, "", ""],
                     ]}
                   />
                 </div>
@@ -532,104 +513,66 @@ function ReportsPage() {
                     Show zero-balance accounts
                   </Label>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[760px] text-sm">
-                    <thead>
-                      <tr className="border-b text-left text-muted-foreground">
-                        <th className="py-2">Code</th>
-                        <th className="py-2">Account</th>
-                        <th className="py-2">Type</th>
-                        <th className="py-2 text-right">Opening balance</th>
-                        <th className="py-2 text-right">Period debits</th>
-                        <th className="py-2 text-right">Period credits</th>
-                        <th className="py-2 text-right">Closing Dr</th>
-                        <th className="py-2 text-right">Closing Cr</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {tb.rows.map((row) => (
-                        <tr
-                          key={row.id}
-                          className="cursor-pointer border-b hover:bg-muted/50"
-                          tabIndex={0}
-                          role="link"
-                          title="Open account ledger"
-                          onClick={() =>
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b text-left text-muted-foreground">
+                      <th className="py-2">Code</th>
+                      <th className="py-2">Account</th>
+                      <th className="py-2 text-right">Debit</th>
+                      <th className="py-2 text-right">Credit</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {trialBalanceRows.map((row) => (
+                      <tr
+                        key={row.code}
+                        className="cursor-pointer border-b hover:bg-muted/50"
+                        tabIndex={0}
+                        role="link"
+                        title="Open account ledger"
+                        onClick={() =>
+                          void navigate({
+                            to: "/accountant/account-ledger",
+                            search: { account: row.id },
+                          })
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter")
                             void navigate({
                               to: "/accountant/account-ledger",
                               search: { account: row.id },
-                            })
-                          }
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter")
-                              void navigate({
-                                to: "/accountant/account-ledger",
-                                search: { account: row.id },
-                              });
-                          }}
-                        >
-                          <td className="py-2">{row.code}</td>
-                          <td className="py-2">{row.name}</td>
-                          <td className="py-2 capitalize">{row.type}</td>
-                          <td className="py-2 text-right">{balanceLabel(row.openingNet)}</td>
-                          <td className="py-2 text-right">{money(row.periodDebit)}</td>
-                          <td className="py-2 text-right">{money(row.periodCredit)}</td>
-                          <td className="py-2 text-right">
-                            {row.closingNet < 0 ? "" : money(row.closingDr)}
-                          </td>
-                          <td className="py-2 text-right">
-                            {row.closingNet < 0 ? money(row.closingCr) : ""}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                    <tfoot>
-                      <tr className="font-semibold">
-                        <td colSpan={3} className="py-2">
-                          Total
+                            });
+                        }}
+                      >
+                        <td className="py-2">{row.code}</td>
+                        <td className="py-2">{row.name}</td>
+                        <td className="py-2 text-right">
+                          {row.net < 0 ? "" : row.debit.toFixed(2)}
                         </td>
                         <td className="py-2 text-right">
-                          {money(tb.totals.openingDr)} Dr / {money(tb.totals.openingCr)} Cr
+                          {row.net < 0 ? row.credit.toFixed(2) : ""}
                         </td>
-                        <td className="py-2 text-right">{money(tb.totals.periodDebit)}</td>
-                        <td className="py-2 text-right">{money(tb.totals.periodCredit)}</td>
-                        <td className="py-2 text-right">{money(tb.totals.closingDr)}</td>
-                        <td className="py-2 text-right">{money(tb.totals.closingCr)}</td>
                       </tr>
-                    </tfoot>
-                  </table>
-                </div>
-                <div className="mt-3 space-y-1 text-sm font-medium" data-testid="tb-check">
-                  {tb.checks.ok ? (
-                    <p className="text-green-700">
-                      Balanced: opening, period and closing all agree.
-                    </p>
-                  ) : (
-                    <>
-                      {tb.checks.opening !== 0 && (
-                        <p className="text-red-700" role="alert">
-                          Opening balances are out by {money(Math.abs(tb.checks.opening))} (
-                          {tb.checks.opening > 0 ? "debits exceed credits" : "credits exceed debits"}
-                          ).
-                        </p>
-                      )}
-                      {tb.checks.period !== 0 && (
-                        <p className="text-red-700" role="alert">
-                          Period debits and credits are out by {money(Math.abs(tb.checks.period))} (
-                          {tb.checks.period > 0 ? "debits exceed credits" : "credits exceed debits"}
-                          ).
-                        </p>
-                      )}
-                      {tb.checks.closing !== 0 && (
-                        <p className="text-red-700" role="alert">
-                          Closing balances are out by {money(Math.abs(tb.checks.closing))} (
-                          {tb.checks.closing > 0 ? "debits exceed credits" : "credits exceed debits"}
-                          ).
-                        </p>
-                      )}
-                    </>
-                  )}
-                </div>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="font-semibold">
+                      <td colSpan={2} className="py-2">
+                        Total
+                      </td>
+                      <td className="py-2 text-right">{trialBalanceTotals.debit.toFixed(2)}</td>
+                      <td className="py-2 text-right">{trialBalanceTotals.credit.toFixed(2)}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+                <p
+                  className={`mt-3 text-sm font-medium ${trialBalanceDiff === 0 ? "text-green-700" : "text-red-700"}`}
+                  data-testid="tb-check"
+                >
+                  {trialBalanceDiff === 0
+                    ? "Balanced"
+                    : `Out by ${Math.abs(trialBalanceDiff).toFixed(2)} (${trialBalanceDiff > 0 ? "debits exceed credits" : "credits exceed debits"})`}
+                </p>
               </CardContent>
             </Card>
           </TabsContent>
