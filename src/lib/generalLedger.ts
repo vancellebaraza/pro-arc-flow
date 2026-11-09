@@ -303,6 +303,6 @@ export function ledgerToCsv(report: GlReport, from: string): string {
   return out.join("\r\n") + "\r\n";
 }
 
-export function ledgerFileName(ext: "csv" | "pdf", from: string, to: string, today: string) {
+export function ledgerFileName(ext: "csv" | "pdf" | "xlsx", from: string, to: string, today: string) {
   return `FusionPro-General-Ledger_${from || "start"}_to_${to || today}.${ext}`;
 }
