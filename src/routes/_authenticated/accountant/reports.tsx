@@ -18,7 +18,11 @@ import { GeneralLedgerReport } from "@/components/accountant/GeneralLedgerReport
 import { loadAging as loadAgingData, loadLedgerLines, type AgingRow } from "@/lib/accounting";
 import { ReportDateBar } from "@/components/accountant/ReportDateBar";
 import { ProjectProfitReport } from "@/components/accountant/ProjectProfitReport";
+import { PlDetailControls, PlSection } from "@/components/accountant/ProfitLossDetail";
 import { formatDay, nairobiToday, periodLabel } from "@/lib/generalLedger";
+import { buildTrialBalance } from "@/lib/trialBalance";
+import { groupItemsByAccount, type PlItem } from "@/lib/plDetail";
+import { loadPlItems } from "@/lib/plDetailData";
 import {
   balancesFor,
   statementsOf,
@@ -298,12 +302,20 @@ function ReportsPage() {
   const [today] = useState(() => nairobiToday());
   const [ledgerAccounts, setLedgerAccounts] = useState<LedgerAccountInfo[]>([]);
   const [ledgerLines, setLedgerLines] = useState<LedgerLine[]>([]);
-  // Trial Balance and Balance Sheet are "as at" reports; Profit & Loss covers a range (default All time).
-  const [tbAsAt, setTbAsAt] = useState(today);
+  // Balance Sheet is an "as at" report. Trial Balance and Profit & Loss cover a range. The Trial
+  // Balance defaults to everything up to today, so today's figures are unchanged.
+  const [tbFrom, setTbFrom] = useState("");
+  const [tbTo, setTbTo] = useState(today);
   const [bsAsAt, setBsAsAt] = useState(today);
   const [plFrom, setPlFrom] = useState("");
   const [plTo, setPlTo] = useState("");
   const [showZero, setShowZero] = useState(true);
+  // Profit & Loss entry details: loaded once, the first time the tab is opened.
+  const [plItems, setPlItems] = useState<PlItem[] | null>(null);
+  const [plItemsLoading, setPlItemsLoading] = useState(false);
+  const [plItemsFailed, setPlItemsFailed] = useState(false);
+  const [plShowDetails, setPlShowDetails] = useState(true);
+  const [plCollapsed, setPlCollapsed] = useState<Set<string>>(new Set());
   const [arAging, setArAging] = useState<AgingRow[]>([]);
   const [apAging, setApAging] = useState<AgingRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -343,40 +355,21 @@ function ReportsPage() {
     }
   }
 
-  // Trial Balance: net per account as at a date. Debit minus credit, positive goes in Debit,
-  // negative in Credit, and an exact zero is shown in Debit. Everything is rounded to cents before
-  // it is summed. Inactive accounts only appear while they still carry a balance.
-  const tbBalances = useMemo(
-    () => balancesFor(ledgerAccounts, ledgerLines, { to: tbAsAt }),
-    [ledgerAccounts, ledgerLines, tbAsAt],
-  );
-  const trialBalanceRows = useMemo(
+  const tbHeading = tbFrom
+    ? periodLabel(tbFrom, tbTo)
+    : tbTo
+      ? `As at ${formatDay(tbTo)}`
+      : "All time";
+
+  // Trial Balance: net per account for the lines dated From to To (From empty = everything up to
+  // To). Debit minus credit, positive goes in Debit, negative in Credit, and an exact zero is shown
+  // in Debit. Everything is rounded to cents before it is summed. Inactive accounts only appear
+  // while they still carry a balance. The arithmetic lives in lib/trialBalance.ts.
+  const { rows: trialBalanceRows, totals: trialBalanceTotals, diff: trialBalanceDiff } = useMemo(
     () =>
-      tbBalances
-        .map((b: AccountBalance) => {
-          const net = round2(b.debit - b.credit);
-          return {
-            id: b.id,
-            code: b.code,
-            name: b.name,
-            debit: net > 0 ? net : 0,
-            credit: net < 0 ? Math.abs(net) : 0,
-            net,
-            isActive: b.isActive,
-          };
-        })
-        .filter((r) => (r.isActive || r.net !== 0) && (showZero || r.net !== 0)),
-    [tbBalances, showZero],
+      buildTrialBalance(ledgerAccounts, ledgerLines, { from: tbFrom, to: tbTo }, showZero),
+    [ledgerAccounts, ledgerLines, tbFrom, tbTo, showZero],
   );
-  const trialBalanceTotals = useMemo(
-    () =>
-      trialBalanceRows.reduce(
-        (acc, b) => ({ debit: round2(acc.debit + b.debit), credit: round2(acc.credit + b.credit) }),
-        { debit: 0, credit: 0 },
-      ),
-    [trialBalanceRows],
-  );
-  const trialBalanceDiff = round2(trialBalanceTotals.debit - trialBalanceTotals.credit);
 
   // P&L: revenue and expense lines inside the chosen range (All time by default). Expense accounts
   // split by code: 5000-5999 is cost of sales, everything else is operating expenses.
@@ -394,6 +387,47 @@ function ReportsPage() {
     grossProfit,
     netProfit,
   } = pl;
+
+  const plAccountsKey = useMemo(
+    () =>
+      ledgerAccounts
+        .filter((a) => a.type === "expense")
+        .map((a) => a.id)
+        .join(","),
+    [ledgerAccounts],
+  );
+  useEffect(() => {
+    if (tab !== "pl" || plItems !== null || plItemsLoading || plItemsFailed || !plAccountsKey) return;
+    let cancelled = false;
+    setPlItemsLoading(true);
+    loadPlItems(plAccountsKey.split(","))
+      .then((items) => {
+        if (!cancelled) setPlItems(items);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setPlItemsFailed(true);
+        toast.error(error instanceof Error ? error.message : String(error));
+      })
+      .finally(() => {
+        if (!cancelled) setPlItemsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, plAccountsKey]);
+  const plItemsByAccount = useMemo(
+    () => groupItemsByAccount(plItems ?? [], { from: plFrom, to: plTo }),
+    [plItems, plFrom, plTo],
+  );
+  const plToggle = (id: string) =>
+    setPlCollapsed((cur) => {
+      const next = new Set(cur);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   // Balance Sheet as at a date. Retained earnings is the cumulative net profit up to that date
   // that has not been closed to equity, so assets = liabilities + equity holds on any date.
@@ -440,10 +474,14 @@ function ReportsPage() {
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <CardTitle>Trial Balance</CardTitle>
-                    <p className="mt-1 text-sm text-muted-foreground">As at {formatDay(tbAsAt)}</p>
+                    <p className="mt-1 text-sm text-muted-foreground">{tbHeading}</p>
                   </div>
                   <CsvButton
-                    name={`trial-balance-as-at-${tbAsAt}`}
+                    name={
+                      tbFrom
+                        ? `trial-balance-${tbFrom}-to-${tbTo || "latest"}`
+                        : `trial-balance-as-at-${tbTo || "all-time"}`
+                    }
                     headers={["Code", "Account", "Debit", "Credit"]}
                     rows={[
                       ...trialBalanceRows.map((r) => [
@@ -453,13 +491,22 @@ function ReportsPage() {
                         r.net < 0 ? r.credit : "",
                       ]),
                       ["", "Total", trialBalanceTotals.debit, trialBalanceTotals.credit],
-                      ["", `As at ${tbAsAt}`, "", ""],
+                      ["", tbFrom ? `Period ${tbFrom} to ${tbTo || "latest"}` : `As at ${tbTo || "all time"}`, "", ""],
                     ]}
                   />
                 </div>
               </CardHeader>
               <CardContent>
-                <ReportDateBar mode="as-at" today={today} date={tbAsAt} onChange={setTbAsAt} />
+                <ReportDateBar
+                  mode="range"
+                  today={today}
+                  from={tbFrom}
+                  to={tbTo}
+                  onChange={(f, t) => {
+                    setTbFrom(f);
+                    setTbTo(t);
+                  }}
+                />
                 <div className="mb-3 flex items-center gap-2">
                   <Switch id="tb-show-zero" checked={showZero} onCheckedChange={setShowZero} />
                   <Label htmlFor="tb-show-zero" className="text-sm">
@@ -568,38 +615,51 @@ function ReportsPage() {
                     <span>{totalRevenue.toFixed(2)}</span>
                   </div>
                 </div>
-                <div>
-                  <h3 className="mb-2 font-medium">Cost of sales</h3>
-                  {costOfSalesRows.map((r) => (
-                    <div key={r.code} className="flex justify-between py-1 text-sm">
-                      <span>{r.name}</span>
-                      <span>{r.balance.toFixed(2)}</span>
-                    </div>
-                  ))}
-                  <div className="flex justify-between border-t py-1 text-sm font-medium">
-                    <span>Total Cost of Sales</span>
-                    <span>{totalCostOfSales.toFixed(2)}</span>
-                  </div>
-                </div>
+                <PlDetailControls
+                  showDetails={plShowDetails}
+                  onShowDetails={setPlShowDetails}
+                  onExpandAll={() => setPlCollapsed(new Set())}
+                  onCollapseAll={() =>
+                    setPlCollapsed(
+                      new Set([...costOfSalesRows, ...operatingExpenseRows].map((r) => r.id)),
+                    )
+                  }
+                  loading={plItemsLoading}
+                />
+                {plItemsFailed && (
+                  <p className="text-sm font-medium text-red-700" role="alert">
+                    The entries behind the accounts could not be loaded. The totals below are
+                    unaffected.
+                  </p>
+                )}
+                <PlSection
+                  title="Cost of sales"
+                  totalLabel="Total Cost of Sales"
+                  rows={costOfSalesRows}
+                  total={totalCostOfSales}
+                  itemsByAccount={plItemsByAccount}
+                  itemsReady={plItems !== null}
+                  showDetails={plShowDetails}
+                  collapsed={plCollapsed}
+                  onToggle={plToggle}
+                />
                 <div className="flex justify-between border-t-2 pt-2 text-base font-semibold">
                   <span>Gross Profit</span>
                   <span className={grossProfit >= 0 ? "text-green-700" : "text-red-700"}>
                     {grossProfit.toFixed(2)}
                   </span>
                 </div>
-                <div>
-                  <h3 className="mb-2 font-medium">Expenses</h3>
-                  {operatingExpenseRows.map((r) => (
-                    <div key={r.code} className="flex justify-between py-1 text-sm">
-                      <span>{r.name}</span>
-                      <span>{r.balance.toFixed(2)}</span>
-                    </div>
-                  ))}
-                  <div className="flex justify-between border-t py-1 text-sm font-medium">
-                    <span>Total Expenses</span>
-                    <span>{totalExpenses.toFixed(2)}</span>
-                  </div>
-                </div>
+                <PlSection
+                  title="Expenses"
+                  totalLabel="Total Expenses"
+                  rows={operatingExpenseRows}
+                  total={totalExpenses}
+                  itemsByAccount={plItemsByAccount}
+                  itemsReady={plItems !== null}
+                  showDetails={plShowDetails}
+                  collapsed={plCollapsed}
+                  onToggle={plToggle}
+                />
                 <div className="flex justify-between border-t-2 pt-2 text-base font-semibold">
                   <span>Net Profit</span>
                   <span className={netProfit >= 0 ? "text-green-700" : "text-red-700"}>

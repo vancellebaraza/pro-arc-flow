@@ -29,6 +29,8 @@ import { ProjectSearchBar } from "@/components/ProjectSearchBar";
 import { useProjectSearchParam } from "@/hooks/useProjectSearchParam";
 import { validateProjectSearch } from "@/lib/projectSearch";
 import { matchesInvoiceSearch } from "@/lib/invoiceSearch";
+import { inChunks } from "@/lib/accounting";
+import { formatDay, nairobiToday } from "@/lib/generalLedger";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
@@ -50,6 +52,16 @@ interface ApprovableQuotation {
   do_not_invoice: boolean;
   do_not_invoice_reason: string | null;
   project_status: string | null;
+  // Same detail the invoice shows. Any of these can be missing.
+  job_number: string | null;
+  quote_no: string | null;
+  site_location: string | null;
+  /** client name from the project, else the client's profile */
+  client_name: string | null;
+  /** YYYY-MM-DD, Nairobi calendar date */
+  approved_date: string | null;
+  /** descriptions of the quotation lines, i.e. the work the invoice will list */
+  work_items: string[];
 }
 
 interface FlagInfo {
@@ -103,7 +115,7 @@ function InvoicesPage() {
   const [dueDate, setDueDate] = useState("");
   const [saving, setSaving] = useState(false);
   const { roles } = useMyRoles();
-  const [q, setQ] = useProjectSearchParam();
+  const [qText, setQ] = useProjectSearchParam();
   // Matches the task spec; the database policy decides what is actually allowed (see setFlag).
   const canFlag = roles.includes("admin") || roles.includes("accountant");
   const [showFlagged, setShowFlagged] = useState(false);
@@ -202,7 +214,7 @@ function InvoicesPage() {
     const { data: quotations, error: quotationsError } = await supabase
       .from("quotations")
       .select(
-        "id,project_id,subtotal,labour,vat_amount,grand_total,do_not_invoice,do_not_invoice_reason,projects(title,status,client_id,client_display_name)",
+        "id,project_id,quote_no,approved_at,client_approved_at,subtotal,labour,vat_amount,grand_total,do_not_invoice,do_not_invoice_reason,projects(title,status,client_id,client_display_name,job_number,location)",
       )
       .eq("status", "approved");
 
@@ -212,15 +224,63 @@ function InvoicesPage() {
       return;
     }
 
-    const mapped = (quotations ?? [])
-      .filter((q) => !invoicedQuotationIds.has(q.id))
+    const pending = (quotations ?? []).filter((q) => !invoicedQuotationIds.has(q.id));
+
+    // Two batched, read-only lookups for the whole list (100 ids per query), never one per row:
+    // the line descriptions, and the client names that the project does not carry itself.
+    const pendingIds = pending.map((q) => q.id);
+    const workByQuotation = new Map<string, { sort: number; text: string }[]>();
+    const pendingClientIds = [
+      ...new Set(
+        pending
+          .map((q) => q.projects as unknown as { client_id?: string; client_display_name?: string | null } | null)
+          .filter((pr) => pr && !pr.client_display_name && pr.client_id)
+          .map((pr) => pr!.client_id as string),
+      ),
+    ];
+    try {
+      const [itemRows, profileRows] = await Promise.all([
+        inChunks<{ quotation_id: string; type: string | null; description: string | null; sort_order: number | null }>(
+          pendingIds,
+          (ids) =>
+            supabase
+              .from("quotation_items")
+              .select("quotation_id,type,description,sort_order")
+              .in("quotation_id", ids),
+        ),
+        inChunks<{ id: string; full_name: string | null }>(pendingClientIds, (ids) =>
+          supabase.from("profiles").select("id,full_name").in("id", ids),
+        ),
+      ]);
+      for (const it of itemRows) {
+        const text = (it.description ?? "").trim();
+        if (!text || it.type === "subtitle") continue;
+        const list = workByQuotation.get(it.quotation_id) ?? [];
+        list.push({ sort: it.sort_order ?? 0, text });
+        workByQuotation.set(it.quotation_id, list);
+      }
+      if (profileRows.length > 0) {
+        setClientNames((cur) => {
+          const next = new Map(cur);
+          for (const pr of profileRows) next.set(pr.id, pr.full_name ?? "");
+          return next;
+        });
+      }
+    } catch (error: unknown) {
+      // The list still works without the extra detail.
+      toast.error(error instanceof Error ? error.message : String(error));
+    }
+    const mapped = pending
       .map((q) => {
         const project = q.projects as unknown as {
           title: string;
           status: string | null;
           client_id: string;
           client_display_name: string | null;
+          job_number: string | null;
+          location: string | null;
         } | null;
+        const approvedAt = q.approved_at ?? q.client_approved_at ?? null;
         return {
           id: q.id,
           project_id: q.project_id,
@@ -234,6 +294,14 @@ function InvoicesPage() {
           do_not_invoice: !!q.do_not_invoice,
           do_not_invoice_reason: q.do_not_invoice_reason ?? null,
           project_status: project?.status ?? null,
+          job_number: project?.job_number ?? null,
+          quote_no: q.quote_no ?? null,
+          site_location: project?.location ?? null,
+          client_name: project?.client_display_name || null,
+          approved_date: approvedAt ? nairobiToday(new Date(approvedAt)) : null,
+          work_items: (workByQuotation.get(q.id) ?? [])
+            .sort((a, b) => a.sort - b.sort)
+            .map((w) => w.text),
         };
       });
 
@@ -483,6 +551,10 @@ function InvoicesPage() {
     return inv.client_display_name || clientNames.get(inv.client_id) || null;
   }
 
+  function quotationClientName(q: ApprovableQuotation) {
+    return q.client_name || (q.client_id ? clientNames.get(q.client_id) : null) || null;
+  }
+
   function toPayable(inv: InvoiceRecord): PayableInvoice {
     return {
       id: inv.id,
@@ -498,6 +570,20 @@ function InvoicesPage() {
   }
 
   const visibleQuotations = availableQuotations.filter((q) => showFlagged || !q.do_not_invoice);
+  // Same search box as the invoices: job no., project title, site location, client, quotation no. or amount.
+  const searchedQuotations = visibleQuotations.filter((q) =>
+    matchesInvoiceSearch(
+      {
+        invoice_number: q.quote_no ?? "",
+        total: q.grand_total,
+        job_number: q.job_number,
+        project_title: q.project_title,
+        site_location: q.site_location,
+        client_name: quotationClientName(q),
+      },
+      qText,
+    ),
+  );
   const liveInvoices = invoices.filter((inv) => inv.status !== "void");
   const voidCount = invoices.length - liveInvoices.length;
   const visibleInvoices = invoices.filter(
@@ -506,7 +592,7 @@ function InvoicesPage() {
       (showVoided || inv.status !== "void"),
   );
   const searchedInvoices = visibleInvoices.filter((inv) =>
-    matchesInvoiceSearch({ ...inv, client_name: clientNameFor(inv) }, q),
+    matchesInvoiceSearch({ ...inv, client_name: clientNameFor(inv) }, qText),
   );
   const flaggedCount =
     availableQuotations.filter((q) => q.do_not_invoice).length +
@@ -593,7 +679,28 @@ function InvoicesPage() {
             </div>
           ) : (
             <div className="space-y-2">
-              {visibleQuotations.map((q) => (
+              <ProjectSearchBar
+                className="mb-3"
+                value={qText}
+                onChange={setQ}
+                shown={searchedQuotations.length}
+                total={visibleQuotations.length}
+                noun="quotation"
+                placeholder="Search job no., project, site, client, quotation no., amount…"
+              />
+              {searchedQuotations.length === 0 && (
+                <div className="rounded-xl border bg-card p-6 text-center">
+                  <p className="text-muted-foreground">No quotations match your search.</p>
+                  <button
+                    type="button"
+                    onClick={() => setQ("")}
+                    className="mt-2 text-sm font-medium underline underline-offset-4"
+                  >
+                    Clear search
+                  </button>
+                </div>
+              )}
+              {searchedQuotations.map((q) => (
                 <div
                   key={q.id}
                   className="flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between"
@@ -612,10 +719,29 @@ function InvoicesPage() {
                         </Badge>
                       )}
                     </div>
-                    <div className="text-sm text-muted-foreground">
-                      {q.client_display_name ? `${q.client_display_name} • ` : ""}
+                    {(q.job_number || q.quote_no) && (
+                      <div className="break-words text-sm">
+                        {[q.job_number, q.quote_no ? `Quotation ${q.quote_no}` : null]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </div>
+                    )}
+                    {q.site_location && (
+                      <div className="break-words text-xs text-muted-foreground">
+                        {q.site_location}
+                      </div>
+                    )}
+                    <div className="break-words text-sm text-muted-foreground">
+                      {quotationClientName(q) ? `${quotationClientName(q)} • ` : ""}
                       Total: {q.grand_total.toFixed(2)}
+                      {q.approved_date ? ` • Approved ${formatDay(q.approved_date)}` : ""}
                     </div>
+                    {q.work_items.length > 0 && (
+                      <div className="break-words text-xs text-muted-foreground">
+                        Work: {q.work_items.slice(0, 3).join("; ")}
+                        {q.work_items.length > 3 ? `; +${q.work_items.length - 3} more` : ""}
+                      </div>
+                    )}
                   </div>
                   <div className="flex items-center gap-1 sm:shrink-0">
                     {renderFlagButton(q.id, q.project_title, {
@@ -690,7 +816,7 @@ function InvoicesPage() {
             <div className="space-y-2">
               <ProjectSearchBar
                 className="mb-3"
-                value={q}
+                value={qText}
                 onChange={setQ}
                 shown={searchedInvoices.length}
                 total={visibleInvoices.length}

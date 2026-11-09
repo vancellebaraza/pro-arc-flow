@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
-import { Download, FileText, Search } from "lucide-react";
+import { Download, FileSpreadsheet, FileText, Search } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -47,6 +47,7 @@ export function GeneralLedgerReport() {
   const [source, setSource] = useState<GlSource>("all");
   const [showInactive, setShowInactive] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [xlsxBusy, setXlsxBusy] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -100,6 +101,36 @@ export function GeneralLedgerReport() {
 
   function exportCsv() {
     downloadCsvFile(ledgerFileName("csv", from, to, today), ledgerToCsv(report, from));
+  }
+
+  async function exportExcel() {
+    if (xlsxBusy) return;
+    setXlsxBusy(true);
+    try {
+      // Let the button repaint before the heavy work starts.
+      await new Promise((r) => setTimeout(r, 30));
+      // exceljs is loaded here, on demand, so it stays out of the main bundle.
+      const { buildGeneralLedgerXlsx } = await import("@/lib/generalLedgerXlsx");
+      const blob = await buildGeneralLedgerXlsx({
+        report,
+        from,
+        to,
+        filters: filterNotes,
+        generated: today,
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = ledgerFileName("xlsx", from, to, today);
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Could not build the Excel file.");
+    } finally {
+      setXlsxBusy(false);
+    }
   }
 
   async function exportPdf() {
@@ -160,6 +191,15 @@ export function GeneralLedgerReport() {
             >
               <Download className="mr-1 h-4 w-4" />
               Export CSV
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={loading || xlsxBusy || report.blocks.length === 0}
+              onClick={() => void exportExcel()}
+            >
+              <FileSpreadsheet className="mr-1 h-4 w-4" />
+              {xlsxBusy ? "Building Excel…" : "Export Excel"}
             </Button>
             <Button
               variant="outline"
