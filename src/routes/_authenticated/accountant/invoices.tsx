@@ -17,6 +17,7 @@ import { logAudit } from "@/lib/auditLog";
 import { AlertTriangle, ExternalLink, Flag, Printer, Wallet } from "lucide-react";
 import { getUserCached } from "@/lib/auth-cache";
 import { useMyRoles } from "@/lib/auth";
+import { resolvePrimaryRole } from "@/lib/requireRole";
 import { Textarea } from "@/components/ui/textarea";
 import { ConfirmDialog } from "@/components/accountant/ConfirmDialog";
 import { CsvButton } from "@/components/accountant/CsvButton";
@@ -132,6 +133,10 @@ function InvoicesPage() {
   // Synchronous lock so a double click cannot post the same invoice twice.
   const sendInFlight = useRef(false);
   const isAdmin = roles.includes("admin");
+  // Where "Open project" may go is decided by the same primary role the route guards use. Only an
+  // admin can open the full project page; no project page admits the accountant role, so for an
+  // accountant the icon is hidden rather than leading to a broken or redirecting page.
+  const canOpenProject = roles.length > 0 && resolvePrimaryRole(roles) === "admin";
 
   useEffect(() => {
     void loadData();
@@ -886,7 +891,7 @@ function InvoicesPage() {
                       >
                         <Printer className="h-4 w-4" />
                       </Button>
-                      {isAdmin && flag.project_id && (
+                      {canOpenProject && flag.project_id && (
                         <Button
                           variant="ghost"
                           size="icon"
@@ -895,7 +900,7 @@ function InvoicesPage() {
                           aria-label="Open project"
                         >
                           <Link
-                            to="/project-viewer/$projectId"
+                            to="/mini-admin/Admin/Clients/$projectId"
                             params={{ projectId: flag.project_id }}
                           >
                             <ExternalLink className="h-4 w-4" />

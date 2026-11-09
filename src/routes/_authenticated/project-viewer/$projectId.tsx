@@ -8,6 +8,7 @@ import { ArrowLeft, FileDown } from "lucide-react";
 import { generateQuotationPdf, generateWorksheetPdf } from "@/lib/pdf";
 import RejectedNotice from "@/components/RejectedNotice";
 import { isRejectedProject } from "@/lib/projectState";
+import { useMyRoles } from "@/lib/auth";
 import ProjectProgress, { inferReachedStatus } from "@/components/ProjectProgress";
 
 export const Route = createFileRoute("/_authenticated/project-viewer/$projectId")({
@@ -72,6 +73,7 @@ interface Worksheet {
 
 function ProjectViewerDetail() {
   const { projectId } = Route.useParams();
+  const { roles } = useMyRoles();
   const [project, setProject] = useState<Project | null>(null);
   const [quote, setQuote] = useState<Quotation | null>(null);
   const [items, setItems] = useState<Item[]>([]);
@@ -216,7 +218,15 @@ function ProjectViewerDetail() {
   }
 
   if (loading) return <div className="p-8 text-sm text-muted-foreground">Loading…</div>;
-  if (!project) return <div className="p-8 text-sm">Project not found, or not assigned to you.</div>;
+  if (!project) {
+    // "Not assigned" only makes sense for a viewer who is given specific projects; never tell an
+    // admin that.
+    return (
+      <div className="p-8 text-sm">
+        {roles.includes("admin") ? "Project not found." : "Project not found, or not assigned to you."}
+      </div>
+    );
+  }
   const svc = SERVICES.find((s) => s.key === project.service);
 
   return (
