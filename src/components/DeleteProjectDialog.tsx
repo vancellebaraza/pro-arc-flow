@@ -14,6 +14,8 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { getUserCached } from "@/lib/auth-cache";
+import { errorMessage } from "@/lib/errorMessage";
+import { useQueryClient } from "@tanstack/react-query";
 
 interface DeleteProjectDialogProps {
   projectId: string;
@@ -34,6 +36,7 @@ function DeleteProjectDialog({
   children,
 }: DeleteProjectDialogProps) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [confirmationText, setConfirmationText] = useState("");
   const [working, setWorking] = useState(false);
@@ -97,12 +100,17 @@ function DeleteProjectDialog({
         recipients.push({ userId: projectData.engineer_id, role: "engineer" });
       }
 
-      const { error: updateError } = await supabase
+      // archived, archived_at and archived_by are set together in one update.
+      const { data: updated, error: updateError } = await supabase
         .from("projects")
         .update({ archived: true, archived_at: nowIso, archived_by: deletedBy })
-        .eq("id", projectId);
+        .eq("id", projectId)
+        .select("id");
 
       if (updateError) throw updateError;
+      if (!updated || updated.length === 0) {
+        throw new Error("You do not have permission to archive this project.");
+      }
 
       const notificationRows = recipients.map((recipient) => ({
         user_id: recipient.userId,
@@ -112,18 +120,29 @@ function DeleteProjectDialog({
         link: determineRoute(recipient.role),
       }));
 
+      // The project is already archived at this point, so a failure to notify must not be reported
+      // as a failure to archive.
+      let notifyError: string | null = null;
       if (notificationRows.length > 0) {
         const { error: notificationError } = await supabase.from("notifications").insert(notificationRows);
-        if (notificationError) throw notificationError;
+        if (notificationError) notifyError = errorMessage(notificationError, "Notifications could not be sent.");
       }
 
-      toast.success("Project archived and notifications sent.");
+      if (notifyError) {
+        toast.success("Project archived.");
+        toast.warning(`Notifications were not sent: ${notifyError}`);
+      } else {
+        toast.success("Project archived and notifications sent.");
+      }
       setOpen(false);
       setConfirmationText("");
+      // Refresh every list that shows this project, then update the view.
+      void queryClient.invalidateQueries();
       if (onDeleted) onDeleted();
       else navigate({ to: "/admin" });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Unable to archive project");
+      // The real database message, with the generic text only as a fallback.
+      toast.error(errorMessage(error, "Unable to archive project"));
     } finally {
       setWorking(false);
     }

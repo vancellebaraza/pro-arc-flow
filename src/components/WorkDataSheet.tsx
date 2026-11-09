@@ -7,6 +7,7 @@ import { downloadCsv } from "@/lib/pdf";
 import { FileDown, Pencil, Calendar, Trash2, Filter, Save } from "lucide-react";
 import { FaRecycle, FaUndo } from "react-icons/fa";
 import DeleteProjectDialog from "@/components/DeleteProjectDialog";
+import { errorMessage } from "@/lib/errorMessage";
 import { PROGRESS_CATEGORIES } from "@/lib/progress";
 import { SERVICES, type ServiceKey, STATUS_LABEL, statusColorClasses } from "@/lib/services";
 import {
@@ -405,13 +406,18 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
 
   async function restoreProject(project: ArchivedProject) {
     setRestoringProjectId(project.id);
-    const { error } = await supabase
+    const { data: restored, error } = await supabase
       .from("projects")
       .update({ archived: false, archived_at: null, archived_by: null })
-      .eq("id", project.id);
+      .eq("id", project.id)
+      .select("id");
     setRestoringProjectId(null);
-    if (error) {
-      toast.error(error.message);
+    if (error || !restored || restored.length === 0) {
+      toast.error(
+        error
+          ? errorMessage(error, "Unable to restore project")
+          : "You do not have permission to restore this project.",
+      );
       return;
     }
     setDeletedProjects((current) => current.filter((item) => item.id !== project.id));
