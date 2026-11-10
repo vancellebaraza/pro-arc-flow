@@ -9,7 +9,7 @@ import { FaRecycle, FaUndo } from "react-icons/fa";
 import DeleteProjectDialog from "@/components/DeleteProjectDialog";
 import { errorMessage } from "@/lib/errorMessage";
 import { PROGRESS_CATEGORIES } from "@/lib/progress";
-import { SERVICES, type ServiceKey, STATUS_LABEL, statusColorClasses } from "@/lib/services";
+import { SERVICES, type ServiceKey } from "@/lib/services";
 import {
   Dialog,
   DialogContent,
@@ -64,6 +64,7 @@ interface Props {
 }
 
 function getProgress(status: string, amountDue: number | null) {
+  if (status === "rejected") return "Rejected";
   if (status === "requested") return "Awaiting approval";
   if (status === "inspected") return "Awaiting quotation";
   if (status === "quoted") return "Awaiting approval";
@@ -88,7 +89,6 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
   const [vendorPayableInput, setVendorPayableInput] = useState("");
   const [vendorPaidInput, setVendorPaidInput] = useState("");
   const [savingVendor, setSavingVendor] = useState(false);
-  const [statusFilter, setStatusFilter] = useState("all");
   const [progressFilter, setProgressFilter] = useState("all");
   const [commentFilter, setCommentFilter] = useState("");
   const [projectSearch, setProjectSearch] = useProjectSearchParam();
@@ -261,7 +261,11 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
         workDoneDate: p.status === "completed" ? p.updated_at : null,
         comment: p.work_comment ?? "",
         status: p.status,
-        progress: manualProgress[p.id] ?? getProgress(p.status, amountDue),
+        // A rejected project is closed, so it shows Rejected even if a progress was set earlier.
+        progress:
+          p.status === "rejected"
+            ? getProgress(p.status, amountDue)
+            : (manualProgress[p.id] ?? getProgress(p.status, amountDue)),
         progressSet: p.id in manualProgress,
       };
     });
@@ -457,7 +461,6 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
       ? "—"
       : n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const displayedRows = rows.filter((r) => {
-    const matchesStatus = statusFilter === "all" || r.status === statusFilter;
     const matchesProgress = progressFilter === "all" || r.progress === progressFilter;
     const matchesComment = r.comment.toLowerCase().includes(commentFilter.toLowerCase());
     const matchesProjectName = matchesProjectSearch(
@@ -470,7 +473,7 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
       },
       projectSearch,
     );
-    return matchesStatus && matchesProgress && matchesComment && matchesProjectName;
+    return matchesProgress && matchesComment && matchesProjectName;
   });
   const totals = displayedRows.reduce(
     (sum, row) => ({
@@ -521,18 +524,6 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
             <FaRecycle className="h-4 w-4" />
           </Button>
           <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="h-9 rounded-md border bg-background px-2 text-xs"
-          >
-            <option value="all">All statuses</option>
-            {Object.keys(STATUS_LABEL).map((key) => (
-              <option key={key} value={key}>
-                {STATUS_LABEL[key]}
-              </option>
-            ))}
-          </select>
-          <select
             value={progressFilter}
             onChange={(e) => setProgressFilter(e.target.value)}
             className="h-9 rounded-md border bg-background px-2 text-xs"
@@ -544,6 +535,7 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
                 {category}
               </option>
             ))}
+            <option value="Rejected">Rejected</option>
           </select>
           <Button size="sm" variant="outline" onClick={exportCsv}>
             <FileDown className="h-4 w-4 mr-1" />
@@ -557,7 +549,7 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
         tabIndex={0}
         className="sheet-scroll max-h-[calc(100vh-8rem)] min-h-[420px] rounded-2xl border bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       >
-        <table className="w-full min-w-[3424px] table-fixed border-separate border-spacing-0 text-[15px]">
+        <table className="w-full min-w-[3214px] table-fixed border-separate border-spacing-0 text-[15px]">
           <colgroup>
             <col style={{ width: 56 }} />
             <col style={{ width: 120 }} />
@@ -578,7 +570,6 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
             <col style={{ width: 96 }} />
             <col style={{ width: 150 }} />
             <col style={{ width: 220 }} />
-            <col style={{ width: 210 }} />
             <col style={{ width: 210 }} />
             <col style={{ width: 168 }} />
           </colgroup>
@@ -603,7 +594,7 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
                 Vendor
               </th>
               <th
-                colSpan={5}
+                colSpan={4}
                 className="sticky top-0 z-20 whitespace-nowrap border-b bg-[var(--accent)] px-3 text-left font-semibold text-foreground"
               >
                 Work done / date
@@ -690,9 +681,6 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
                 )}
               </th>
               <th className="sticky top-10 z-20 whitespace-nowrap border-b bg-card px-3 text-left font-semibold text-foreground">
-                Status
-              </th>
-              <th className="sticky top-10 z-20 whitespace-nowrap border-b bg-card px-3 text-left font-semibold text-foreground">
                 Progress
               </th>
               <th className="sticky top-10 z-20 whitespace-nowrap border-b bg-card px-3 text-left font-semibold text-foreground">
@@ -703,13 +691,13 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={22} className="p-6 text-center text-muted-foreground">
+                <td colSpan={21} className="p-6 text-center text-muted-foreground">
                   Loading…
                 </td>
               </tr>
             ) : displayedRows.length === 0 ? (
               <tr>
-                <td colSpan={22} className="p-6 text-center text-muted-foreground">
+                <td colSpan={21} className="p-6 text-center text-muted-foreground">
                   {projectSearch.trim() ? "No projects match your search." : "No projects."}
                 </td>
               </tr>
@@ -801,24 +789,20 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
                   </td>
                   <td className="border-b px-3 align-middle">
                     <span
-                      className={`inline-flex h-7 min-w-[96px] items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-medium ${statusColorClasses(r.status).badge}`}
-                    >
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${statusColorClasses(r.status).dot}`}
-                      />
-                      {STATUS_LABEL[r.status] ?? r.status}
-                    </span>
-                  </td>
-                  <td className="border-b px-3 align-middle">
-                    <span
                       title={
-                        r.progressSet
-                          ? "Set from the Engineer page"
-                          : "Automatic until a progress is set on the Engineer page"
+                        r.status === "rejected"
+                          ? "This project was rejected and is closed"
+                          : r.progressSet
+                            ? "Set from the Engineer page"
+                            : "Automatic until a progress is set on the Engineer page"
                       }
                       aria-label={`Progress for ${r.title}: ${r.progress}`}
                       className={`inline-flex h-7 min-w-[104px] items-center justify-center whitespace-nowrap rounded-full px-3 text-xs font-medium ${
-                        r.progressSet ? "bg-green-100 text-green-800" : "bg-muted text-muted-foreground"
+                        r.status === "rejected"
+                          ? "border border-red-200 bg-red-500/10 text-red-700"
+                          : r.progressSet
+                            ? "bg-green-100 text-green-800"
+                            : "bg-muted text-muted-foreground"
                       }`}
                     >
                       {r.progress}
@@ -909,7 +893,7 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
                   {totalMarginPercent != null ? `${totalMarginPercent.toFixed(1)}%` : "—"}
                 </td>
                 <td
-                  colSpan={5}
+                  colSpan={4}
                   className="sticky bottom-0 z-20 border-t bg-[var(--surface)] px-3"
                 />
               </tr>
