@@ -16,10 +16,25 @@ interface Props {
   quotationId: string;
   projectId: string;
   onApproved: () => void;
+  /** Optional: open it from outside (for example a menu item). It then shows no button of its own. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
-export default function ApproveEvidenceDialog({ quotationId, projectId, onApproved }: Props) {
-  const [open, setOpen] = useState(false);
+export default function ApproveEvidenceDialog({
+  quotationId,
+  projectId,
+  onApproved,
+  open: openProp,
+  onOpenChange,
+}: Props) {
+  const [innerOpen, setInnerOpen] = useState(false);
+  const controlled = openProp !== undefined;
+  const open = controlled ? openProp : innerOpen;
+  const setOpen = (next: boolean) => {
+    if (controlled) onOpenChange?.(next);
+    else setInnerOpen(next);
+  };
   const [file, setFile] = useState<File | null>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -76,12 +91,14 @@ export default function ApproveEvidenceDialog({ quotationId, projectId, onApprov
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button size="sm">
-          <Check className="h-4 w-4 mr-1" />
-          Approve
-        </Button>
-      </DialogTrigger>
+      {!controlled && (
+        <DialogTrigger asChild>
+          <Button size="sm">
+            <Check className="h-4 w-4 mr-1" />
+            Approve
+          </Button>
+        </DialogTrigger>
+      )}
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Confirm approval</DialogTitle>

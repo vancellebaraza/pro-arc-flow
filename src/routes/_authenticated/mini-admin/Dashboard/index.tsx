@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import WorkDataSheet from "@/components/WorkDataSheet";
 import { CollapsibleSection } from "@/components/CollapsibleSection";
 import ProjectCommentSummary from "@/components/ProjectCommentSummary";
-import ApproveEvidenceDialog from "@/components/ApproveEvidenceDialog";
+import QuotationDecision from "@/components/QuotationDecision";
 import QuotationDetailsDialog from "@/components/QuotationDetailsDialog";
 import WorksheetDetailsDialog from "@/components/WorksheetDetailsDialog";
 import {
@@ -529,7 +529,7 @@ function AdminHome() {
         >
           <ul className="divide-y rounded-xl border bg-card">
             {pendingQuotes.map((quotation) => (
-              <li key={quotation.id} className="flex items-center justify-between gap-4 px-4 py-3">
+              <li key={quotation.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
                 <div className="min-w-0">
                   <div className="truncate font-medium">{quotation.project?.title ?? "—"}</div>
                   <div className="text-sm text-muted-foreground">
@@ -545,10 +545,11 @@ function AdminHome() {
                     projectId={quotation.project_id}
                     projectTitle={quotation.project?.title}
                   />
-                  <ApproveEvidenceDialog
+                  <QuotationDecision
                     quotationId={quotation.id}
                     projectId={quotation.project_id}
-                    onApproved={load}
+                    projectStatus={quotation.project?.status}
+                    onDecided={load}
                   />
                 </div>
               </li>

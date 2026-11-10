@@ -21,6 +21,9 @@ interface Props {
   quotationId?: string | null;
   /** Called after a successful rejection; refetch project, quotation and stepper data here. */
   onRejected: () => void | Promise<void>;
+  /** Optional: open it from outside (for example a menu item). It then shows no button of its own. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 export default function RejectProjectDialog({
@@ -28,8 +31,16 @@ export default function RejectProjectDialog({
   projectStatus,
   quotationId,
   onRejected,
+  open: openProp,
+  onOpenChange,
 }: Props) {
-  const [open, setOpen] = useState(false);
+  const [innerOpen, setInnerOpen] = useState(false);
+  const controlled = openProp !== undefined;
+  const open = controlled ? openProp : innerOpen;
+  const setOpen = (next: boolean) => {
+    if (controlled) onOpenChange?.(next);
+    else setInnerOpen(next);
+  };
   const [busy, setBusy] = useState(false);
 
   if (!canRejectProject(projectStatus)) return null;
@@ -52,12 +63,14 @@ export default function RejectProjectDialog({
 
   return (
     <AlertDialog open={open} onOpenChange={(o) => !busy && setOpen(o)}>
-      <AlertDialogTrigger asChild>
-        <Button variant="outline">
-          <X className="h-4 w-4 mr-1" />
-          Reject project
-        </Button>
-      </AlertDialogTrigger>
+      {!controlled && (
+        <AlertDialogTrigger asChild>
+          <Button variant="outline">
+            <X className="h-4 w-4 mr-1" />
+            Reject project
+          </Button>
+        </AlertDialogTrigger>
+      )}
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Reject this project?</AlertDialogTitle>
