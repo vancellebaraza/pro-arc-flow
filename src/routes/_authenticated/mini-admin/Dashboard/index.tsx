@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { errorMessage } from "@/lib/errorMessage";
 import { Button } from "@/components/ui/button";
 import WorkDataSheet from "@/components/WorkDataSheet";
 import { CollapsibleSection } from "@/components/CollapsibleSection";
@@ -64,7 +65,7 @@ interface PendingQuoteRow {
   project_id: string;
   grand_total: number;
   status: string;
-  project: { title: string; status?: string | null } | null;
+  project: { title: string; status?: string | null; archived?: boolean | null } | null;
 }
 
 interface ProjectQueryRow {
@@ -162,7 +163,7 @@ function AdminHome() {
         supabase.from("project_vendor_assignments").select("project_id,cost"),
         supabase
           .from("quotations")
-          .select("id,project_id,grand_total,status, project:projects(title,status)")
+          .select("id,project_id,grand_total,status, project:projects(title,status,archived)")
           .eq("status", "sent"),
       ]);
 
@@ -218,7 +219,8 @@ function AdminHome() {
           vendor_cost: vendorCostMap[row.id] ?? 0,
         })),
         pendingQuotes: ((quotations ?? []) as PendingQuoteRow[]).filter(
-          (quotation) => quotation.project?.status !== "rejected",
+          (quotation) =>
+            quotation.project?.status !== "rejected" && quotation.project?.archived !== true,
         ),
       };
     },
@@ -317,7 +319,7 @@ function AdminHome() {
         status: "scheduled",
       })
       .eq("id", p.id);
-    if (error) return toast.error(error.message);
+    if (error) return toast.error(errorMessage(error, "Could not update the schedule"));
     toast.success("Schedule updated");
     await load();
   }

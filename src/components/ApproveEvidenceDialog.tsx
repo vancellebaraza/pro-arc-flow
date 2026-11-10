@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { Loader2, Check } from "lucide-react";
 import { getUserCached } from "@/lib/auth-cache";
+import { errorMessage } from "@/lib/errorMessage";
 
 interface Props {
   quotationId: string;
@@ -66,8 +67,7 @@ export default function ApproveEvidenceDialog({ quotationId, projectId, onApprov
       setNote("");
       onApproved();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      toast.error(`Could not approve: ${msg}`);
+      toast.error(`Could not approve: ${errorMessage(err, "please try again")}`);
       onApproved();
     } finally {
       setBusy(false);

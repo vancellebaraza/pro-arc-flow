@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { generateQuotationPdf } from "@/lib/pdf";
 import { SERVICES, BANK_DETAILS } from "@/lib/services";
 import { toast } from "sonner";
+import { errorMessage } from "@/lib/errorMessage";
 import { ArrowLeft, Plus, Trash2, Save, FileDown, Send } from "lucide-react";
 import { getUserCached } from "@/lib/auth-cache";
 import RejectedNotice from "@/components/RejectedNotice";
@@ -242,7 +243,7 @@ function QuotationPage() {
       }
       toast.success(newStatus === "sent" ? "Quotation sent to client" : "Saved");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Save failed");
+      toast.error(errorMessage(e, "Save failed"));
     } finally {
       setSaving(false);
     }

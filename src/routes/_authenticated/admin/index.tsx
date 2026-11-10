@@ -3,6 +3,7 @@ import { validateProjectSearch } from "@/lib/projectSearch";
 import { useEffect, useState, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { errorMessage } from "@/lib/errorMessage";
 import { Button } from "@/components/ui/button";
 import WorkDataSheet from "@/components/WorkDataSheet";
 import { CollapsibleSection } from "@/components/CollapsibleSection";
@@ -135,7 +136,7 @@ type PendingQuote = {
   project_id: string;
   grand_total: number;
   status: string;
-  project: { title: string; status?: string | null } | null;
+  project: { title: string; status?: string | null; archived?: boolean | null } | null;
 };
 
 type DashboardData = {
@@ -187,7 +188,7 @@ function AdminHome() {
         supabase.from("project_vendor_assignments").select("project_id,cost"),
         supabase
           .from("quotations")
-          .select("id,project_id,grand_total,status, project:projects(title,status)")
+          .select("id,project_id,grand_total,status, project:projects(title,status,archived)")
           .eq("status", "sent"),
         supabase
           .from("project_vendor_assignments")
@@ -259,7 +260,7 @@ function AdminHome() {
           vendor_cost: vendorCostMap[row.id] ?? 0,
         })),
         pendingQuotes: ((q ?? []) as PendingQuote[]).filter(
-          (quote) => quote.project?.status !== "rejected",
+          (quote) => quote.project?.status !== "rejected" && quote.project?.archived !== true,
         ),
         pendingVendorAssignments,
       };
@@ -307,14 +308,14 @@ function AdminHome() {
       .from("projects")
       .update({ status: "approved" })
       .eq("id", pid);
-    if (projectError) return toast.error(projectError.message);
+    if (projectError) return toast.error(errorMessage(projectError, "Could not approve the quotation"));
     const { error: quoteError } = await supabase
       .from("quotations")
       .update({ status: "approved" })
       .eq("id", qid);
     if (quoteError) {
       await load();
-      return toast.error(quoteError.message);
+      return toast.error(errorMessage(quoteError, "Could not approve the quotation"));
     }
     toast.success("Quotation approved");
     await load();
@@ -379,7 +380,7 @@ function AdminHome() {
         status: "scheduled",
       })
       .eq("id", p.id);
-    if (error) return toast.error(error.message);
+    if (error) return toast.error(errorMessage(error, "Could not update the schedule"));
     toast.success("Schedule updated");
     await load();
   }

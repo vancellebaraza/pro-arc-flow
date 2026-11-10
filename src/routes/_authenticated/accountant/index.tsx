@@ -102,7 +102,7 @@ function useQuotationsToInvoice() {
       const [{ data: quotes, error }, invoiced] = await Promise.all([
         supabase
           .from("quotations")
-          .select("id,grand_total")
+          .select("id,grand_total,projects(archived)")
           .eq("status", "approved")
           .eq("do_not_invoice", false),
         fetchAllRows<{ quotation_id: string }>((from, to) =>
@@ -117,7 +117,13 @@ function useQuotationsToInvoice() {
       if (error) throw new Error(error.message);
       const done = new Set(invoiced.map((i) => i.quotation_id));
       return sumRows(
-        (quotes ?? []).filter((q) => !done.has(q.id)).map((q) => ({ n: q.grand_total })),
+        (quotes ?? [])
+          .filter(
+            (q) =>
+              !done.has(q.id) &&
+              (q.projects as unknown as { archived?: boolean | null } | null)?.archived !== true,
+          )
+          .map((q) => ({ n: q.grand_total })),
       );
     },
   });

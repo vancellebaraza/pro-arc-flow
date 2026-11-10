@@ -12,6 +12,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { canRejectProject, rejectProject } from "@/lib/rejectProject";
+import { errorMessage } from "@/lib/errorMessage";
 
 interface Props {
   projectId: string;
@@ -42,7 +43,7 @@ export default function RejectProjectDialog({
       await onRejected();
     } catch (err) {
       // Leave the screen as it was; the dialog closes so the message is visible.
-      toast.error(err instanceof Error ? err.message : "Could not reject the project.");
+      toast.error(errorMessage(err, "Could not reject the project."));
       setOpen(false);
     } finally {
       setBusy(false);

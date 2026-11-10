@@ -326,7 +326,7 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
         status: "scheduled",
       })
       .eq("id", r.id);
-    if (error) return toast.error(error.message);
+    if (error) return toast.error(errorMessage(error, "Could not update the schedule"));
     toast.success("Schedule updated");
     load();
   }

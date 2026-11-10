@@ -219,7 +219,7 @@ function InvoicesPage() {
     const { data: quotations, error: quotationsError } = await supabase
       .from("quotations")
       .select(
-        "id,project_id,quote_no,approved_at,client_approved_at,subtotal,labour,vat_amount,grand_total,do_not_invoice,do_not_invoice_reason,projects(title,status,client_id,client_display_name,job_number,location)",
+        "id,project_id,quote_no,approved_at,client_approved_at,subtotal,labour,vat_amount,grand_total,do_not_invoice,do_not_invoice_reason,projects(title,status,archived,client_id,client_display_name,job_number,location)",
       )
       .eq("status", "approved");
 
@@ -229,7 +229,12 @@ function InvoicesPage() {
       return;
     }
 
-    const pending = (quotations ?? []).filter((q) => !invoicedQuotationIds.has(q.id));
+    // Quotations of archived (bin) projects are not offered for invoicing; restoring the project brings them back.
+    const pending = (quotations ?? []).filter(
+      (q) =>
+        !invoicedQuotationIds.has(q.id) &&
+        (q.projects as unknown as { archived?: boolean | null } | null)?.archived !== true,
+    );
 
     // Two batched, read-only lookups for the whole list (100 ids per query), never one per row:
     // the line descriptions, and the client names that the project does not carry itself.
@@ -317,7 +322,8 @@ function InvoicesPage() {
     const { data: completedProjects, error: completedError } = await supabase
       .from("projects")
       .select("job_number,title,status,updated_at,quotations(status,grand_total)")
-      .eq("status", "completed");
+      .eq("status", "completed")
+      .eq("archived", false);
 
     if (!completedError && completedProjects) {
       const stuck: StuckProject[] = [];

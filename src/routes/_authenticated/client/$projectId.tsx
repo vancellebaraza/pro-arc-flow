@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { STATUS_LABEL, SERVICES } from "@/lib/services";
 import { toast } from "sonner";
+import { errorMessage } from "@/lib/errorMessage";
 import { ArrowLeft, FileDown, MessageCircle, Check } from "lucide-react";
 import { generateQuotationPdf } from "@/lib/pdf";
 import WhatsAppButton from "@/components/WhatsAppButton";
@@ -142,7 +143,7 @@ function ProjectDetail() {
       .from("projects")
       .update({ status: "approved" })
       .eq("id", project.id);
-    if (projectError) return toast.error(projectError.message);
+    if (projectError) return toast.error(errorMessage(projectError, "Could not approve the quotation"));
     const { error: quoteError } = await supabase
       .from("quotations")
       .update({
@@ -153,7 +154,7 @@ function ProjectDetail() {
       .eq("id", quote.id);
     if (quoteError) {
       await load();
-      return toast.error(quoteError.message);
+      return toast.error(errorMessage(quoteError, "Could not approve the quotation"));
     }
     toast.success("Quotation approved");
     await load();
