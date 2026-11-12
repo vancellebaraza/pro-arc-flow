@@ -14,7 +14,8 @@ import { toast } from "sonner";
 import { ArrowLeft, Plus, Trash2, Save, FileDown, UploadCloud } from "lucide-react";
 import { getUserCached } from "@/lib/auth-cache";
 import RejectedNotice from "@/components/RejectedNotice";
-import { isRejectedProject } from "@/lib/projectState";
+import { isRejectedProject, ON_HOLD_NOTICE } from "@/lib/projectState";
+import OnHoldNotice from "@/components/OnHoldNotice";
 
 export const Route = createFileRoute("/_authenticated/engineer/$projectId/inspection")({
   component: InspectionPage,
@@ -58,16 +59,20 @@ function InspectionPage() {
   const [inspectionId, setInspectionId] = useState<string | null>(null);
   const [loadingSaved, setLoadingSaved] = useState(false);
   const [projectStatus, setProjectStatus] = useState<string | null>(null);
+  const [projectOnHold, setProjectOnHold] = useState(false);
+  const [projectHoldReason, setProjectHoldReason] = useState<string | null>(null);
   const [savedStages, setSavedStages] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     const { data: p } = await supabase
       .from("projects")
-      .select("title,location,service,status")
+      .select("title,location,service,status,on_hold,on_hold_reason")
       .eq("id", projectId)
       .maybeSingle();
     if (p) {
       setProjectStatus(p.status);
+      setProjectOnHold((p as any).on_hold === true);
+      setProjectHoldReason((p as any).on_hold_reason ?? null);
       setStage((cur) =>
         cur === "initial" && (p.status === "scheduled" || p.status === "in_progress") ? "during" : cur,
       );
@@ -90,8 +95,16 @@ function InspectionPage() {
   }, [stage, projectId]);
 
   async function refreshProjectState() {
-    const { data: p } = await supabase.from("projects").select("status").eq("id", projectId).maybeSingle();
-    if (p) setProjectStatus(p.status);
+    const { data: p } = await supabase
+      .from("projects")
+      .select("status,on_hold,on_hold_reason")
+      .eq("id", projectId)
+      .maybeSingle();
+    if (p) {
+      setProjectStatus(p.status);
+      setProjectOnHold((p as any).on_hold === true);
+      setProjectHoldReason((p as any).on_hold_reason ?? null);
+    }
     const { data: rows } = await supabase.from("inspections").select("stage").eq("project_id", projectId);
     setSavedStages(Array.from(new Set((rows ?? []).map((r) => r.stage as string))));
   }
@@ -205,6 +218,10 @@ function InspectionPage() {
   }
 
   async function save() {
+    if (projectOnHold) {
+      toast.error(ON_HOLD_NOTICE);
+      return;
+    }
     if (!inspectionId && stageBlocked) {
       toast.error(stageBlocked);
       return;
@@ -343,6 +360,7 @@ function InspectionPage() {
       <p className="mt-1 text-sm text-muted-foreground">
         Complete the checklist, photo evidence and sign-off.
       </p>
+      {projectOnHold && <OnHoldNotice reason={projectHoldReason} className="mt-4" />}
 
       <section className="mt-5 grid md:grid-cols-2 gap-4">
         <div>
@@ -590,7 +608,11 @@ function InspectionPage() {
           <FileDown className="h-4 w-4 mr-1" />
           Export PDF
         </Button>
-        <Button onClick={save} disabled={saving}>
+        <Button
+          onClick={save}
+          disabled={saving || projectOnHold}
+          title={projectOnHold ? ON_HOLD_NOTICE : undefined}
+        >
           <Save className="h-4 w-4 mr-1" />
           Save inspection
         </Button>

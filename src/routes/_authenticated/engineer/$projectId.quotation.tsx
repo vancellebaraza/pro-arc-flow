@@ -12,7 +12,8 @@ import { errorMessage } from "@/lib/errorMessage";
 import { ArrowLeft, Plus, Trash2, Save, FileDown, Send } from "lucide-react";
 import { getUserCached } from "@/lib/auth-cache";
 import RejectedNotice from "@/components/RejectedNotice";
-import { isRejectedProject } from "@/lib/projectState";
+import { isRejectedProject, ON_HOLD_NOTICE } from "@/lib/projectState";
+import OnHoldNotice from "@/components/OnHoldNotice";
 
 export const Route = createFileRoute("/_authenticated/engineer/$projectId/quotation")({
   component: QuotationPage,
@@ -58,11 +59,13 @@ function QuotationPage() {
   const [status, setStatus] = useState<string>("draft");
   const [saving, setSaving] = useState(false);
   const [projectStatus, setProjectStatus] = useState<string | null>(null);
+  const [projectOnHold, setProjectOnHold] = useState(false);
+  const [projectHoldReason, setProjectHoldReason] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const { data: p } = await supabase
       .from("projects")
-      .select("title,location,service,status")
+      .select("title,location,service,status,on_hold,on_hold_reason")
       .eq("id", projectId)
       .maybeSingle();
     if (p) {
@@ -70,6 +73,8 @@ function QuotationPage() {
       setProjectLocation(p.location ?? "");
       setProjectService(p.service);
       setProjectStatus(p.status ?? null);
+      setProjectOnHold((p as any).on_hold === true);
+      setProjectHoldReason((p as any).on_hold_reason ?? null);
     }
     const { data: settings } = await supabase
       .from("company_settings")
@@ -167,6 +172,10 @@ const vatAmount = vatableAmount * (vatRate / 100);
 const grandTotal = vatableAmount + vatAmount;
 
   async function save(newStatus?: "draft" | "sent") {
+    if (projectOnHold) {
+      toast.error(ON_HOLD_NOTICE);
+      return;
+    }
     if (isRejectedProject(projectStatus)) {
       toast.error("This project was rejected and is closed.");
       return;
@@ -312,6 +321,7 @@ const grandTotal = vatableAmount + vatAmount;
       </Link>
       <h1 className="font-display text-[1.75rem] font-bold leading-tight mt-3">Quotation</h1>
       <p className="mt-1 text-sm text-muted-foreground">Project: {projectTitle}</p>
+      {projectOnHold && <OnHoldNotice reason={projectHoldReason} className="mt-4" />}
 
       <section className="mt-5 grid md:grid-cols-2 gap-4">
         <div>
@@ -592,11 +602,20 @@ const grandTotal = vatableAmount + vatAmount;
           <FileDown className="h-4 w-4 mr-1" />
           Export PDF
         </Button>
-        <Button variant="outline" disabled={saving} onClick={() => save()}>
+        <Button
+          variant="outline"
+          disabled={saving || projectOnHold}
+          title={projectOnHold ? ON_HOLD_NOTICE : undefined}
+          onClick={() => save()}
+        >
           <Save className="h-4 w-4 mr-1" />
           Save draft
         </Button>
-        <Button disabled={saving} onClick={() => save("sent")}>
+        <Button
+          disabled={saving || projectOnHold}
+          title={projectOnHold ? ON_HOLD_NOTICE : undefined}
+          onClick={() => save("sent")}
+        >
           <Send className="h-4 w-4 mr-1" />
           Send to client
         </Button>

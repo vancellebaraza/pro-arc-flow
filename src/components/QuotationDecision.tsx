@@ -10,12 +10,15 @@ import {
 import ApproveEvidenceDialog from "@/components/ApproveEvidenceDialog";
 import RejectProjectDialog from "@/components/RejectProjectDialog";
 import { canRejectProject } from "@/lib/rejectProject";
+import { ON_HOLD_NOTICE } from "@/lib/projectState";
 
 interface Props {
   quotationId: string;
   projectId: string;
   /** Status of the quotation's project; a project that is completed or already rejected cannot be rejected. */
   projectStatus: string | null | undefined;
+  /** A project on hold cannot be approved or rejected until it is resumed. */
+  onHold?: boolean;
   /** Called after an approval or a rejection, to refetch the list. */
   onDecided: () => void | Promise<void>;
 }
@@ -29,17 +32,23 @@ export default function QuotationDecision({
   quotationId,
   projectId,
   projectStatus,
+  onHold = false,
   onDecided,
 }: Props) {
   const [approveOpen, setApproveOpen] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
-  const rejectable = canRejectProject(projectStatus);
+  const rejectable = canRejectProject(projectStatus) && !onHold;
 
   return (
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button size="sm" className="h-9 min-w-11 gap-1">
+          <Button
+            size="sm"
+            className="h-9 min-w-11 gap-1"
+            disabled={onHold}
+            title={onHold ? ON_HOLD_NOTICE : undefined}
+          >
             Decision
             <ChevronDown className="h-4 w-4" aria-hidden="true" />
           </Button>

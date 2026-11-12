@@ -8,6 +8,7 @@ import { ArrowLeft, FileDown } from "lucide-react";
 import { generateQuotationPdf, generateWorksheetPdf } from "@/lib/pdf";
 import RejectedNotice from "@/components/RejectedNotice";
 import { isRejectedProject } from "@/lib/projectState";
+import OnHoldNotice from "@/components/OnHoldNotice";
 import { useMyRoles } from "@/lib/auth";
 import ProjectProgress, { inferReachedStatus } from "@/components/ProjectProgress";
 
@@ -24,6 +25,8 @@ interface Project {
   location: string | null;
   image_urls: string[];
   scheduled_date?: string | null;
+  on_hold?: boolean | null;
+  on_hold_reason?: string | null;
 }
 interface Quotation {
   id: string;
@@ -84,7 +87,7 @@ function ProjectViewerDetail() {
   const load = useCallback(async () => {
     const { data: p } = await supabase
       .from("projects")
-      .select("id,title,service,status,description,location,image_urls,scheduled_date")
+      .select("id,title,service,status,description,location,image_urls,scheduled_date,on_hold,on_hold_reason")
       .eq("id", projectId)
       .maybeSingle();
     setProject(p as Project | null);
@@ -251,9 +254,13 @@ function ProjectViewerDetail() {
       <ProjectProgress
         status={project.status}
         reachedStatus={inferReachedStatus({ project, quotation: quote, inspections })}
+        onHold={project.on_hold === true && !isRejectedProject(project.status)}
         className="mt-6"
       />
       {isRejectedProject(project.status) && <RejectedNotice className="mt-4" />}
+      {project.on_hold === true && !isRejectedProject(project.status) && (
+        <OnHoldNotice reason={project.on_hold_reason} className="mt-4" />
+      )}
 
       {project.description && <p className="mt-6 text-sm leading-relaxed">{project.description}</p>}
 

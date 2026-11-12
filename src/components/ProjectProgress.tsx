@@ -7,6 +7,8 @@ type Props = {
    * Only used when status is "rejected".
    */
   reachedStatus?: string | null;
+  /** Not a stage: the project keeps its real stage and is shown as paused. Rejected wins over it. */
+  onHold?: boolean;
   className?: string;
 };
 
@@ -46,7 +48,7 @@ export function inferReachedStatus(input: {
   return "requested";
 }
 
-export default function ProjectProgress({ status, reachedStatus, className = "" }: Props) {
+export default function ProjectProgress({ status, reachedStatus, onHold = false, className = "" }: Props) {
   const [mounted, setMounted] = useState(false);
 
   const activeIndex = Math.max(0, STAGES.findIndex((s) => s.key === status));
@@ -117,7 +119,14 @@ export default function ProjectProgress({ status, reachedStatus, className = "" 
 
   return (
     <div className={`mt-6 ${className}`}>
-      <div className="text-sm text-muted-foreground mb-3">Project progress</div>
+      <div className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
+        Project progress
+        {onHold && (
+          <span className="inline-flex h-6 items-center rounded-full border border-amber-300 bg-amber-100 px-2.5 text-xs font-semibold text-amber-900">
+            On hold
+          </span>
+        )}
+      </div>
       <div className="relative w-full">
         <div
           className="absolute left-4 right-4 top-1/2 h-1 -translate-y-1/2 rounded-full"
@@ -126,7 +135,7 @@ export default function ProjectProgress({ status, reachedStatus, className = "" 
         <div
           className="absolute left-4 top-1/2 h-1 -translate-y-1/2 rounded-full transition-all"
           style={{
-            background: fillColor,
+            background: onHold ? "#d97706" : fillColor,
             width: mounted ? `${pct}%` : "0%",
             transitionDuration: "560ms",
           }}

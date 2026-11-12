@@ -19,6 +19,7 @@ import WhatsAppButton from "@/components/WhatsAppButton";
 import { generateProjectPdf } from "@/lib/pdf";
 import { getUserCached } from "@/lib/auth-cache";
 import RejectedNotice from "@/components/RejectedNotice";
+import OnHoldNotice from "@/components/OnHoldNotice";
 import { isRejectedProject } from "@/lib/projectState";
 
 export const Route = createFileRoute("/_authenticated/mini-admin/Engineer/$projectId")({
@@ -36,6 +37,8 @@ interface Project {
   client_id: string;
   scheduled_date: string | null;
   image_urls: string[];
+  on_hold?: boolean | null;
+  on_hold_reason?: string | null;
 }
 
 function EngineerProjectHub() {
@@ -378,6 +381,9 @@ const [
       </p>
 
       {isRejectedProject(project.status) && <RejectedNotice className="mt-4" />}
+      {project.on_hold === true && !isRejectedProject(project.status) && (
+        <OnHoldNotice reason={project.on_hold_reason} className="mt-4" />
+      )}
 
       <ul className="mt-4 grid gap-3 sm:grid-cols-2">
         {tools

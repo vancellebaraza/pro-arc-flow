@@ -10,7 +10,8 @@ import { generateQuotationPdf } from "@/lib/pdf";
 import WhatsAppButton from "@/components/WhatsAppButton";
 import ProjectProgress, { inferReachedStatus } from "@/components/ProjectProgress";
 import RejectedNotice from "@/components/RejectedNotice";
-import { isRejectedProject } from "@/lib/projectState";
+import OnHoldNotice from "@/components/OnHoldNotice";
+import { isRejectedProject, ON_HOLD_NOTICE } from "@/lib/projectState";
 import RejectProjectDialog from "@/components/RejectProjectDialog";
 
 export const Route = createFileRoute("/_authenticated/client/$projectId")({  component: ProjectDetail,
@@ -27,6 +28,8 @@ interface Project {
   client_id: string;
   engineer_id: string | null;
   scheduled_date?: string | null;
+  on_hold?: boolean | null;
+  on_hold_reason?: string | null;
 }
 interface Quotation {
   id: string;
@@ -138,6 +141,10 @@ function ProjectDetail() {
       toast.error("This project was rejected and is closed.");
       return;
     }
+    if (project.on_hold) {
+      toast.error(ON_HOLD_NOTICE);
+      return;
+    }
     // Project first: if it fails, the quotation is left untouched.
     const { error: projectError } = await supabase
       .from("projects")
@@ -223,9 +230,13 @@ function ProjectDetail() {
       <ProjectProgress
         status={project.status}
         reachedStatus={inferReachedStatus({ project, quotation: quote, inspections })}
+        onHold={project.on_hold === true && !rejected}
         className="mt-5"
       />
       {rejected && <RejectedNotice className="mt-4" />}
+      {project.on_hold === true && !rejected && (
+        <OnHoldNotice reason={project.on_hold_reason} className="mt-4" />
+      )}
       <div className="mt-4 flex justify-end">
         <RejectProjectDialog
           projectId={project.id}
@@ -334,7 +345,11 @@ function ProjectDetail() {
             </div>
             {quote.status === "sent" && !rejected && (
               <div className="border-t p-4 flex gap-2 justify-end">
-                <Button onClick={approve}>
+                <Button
+                  onClick={approve}
+                  disabled={project.on_hold === true}
+                  title={project.on_hold === true ? ON_HOLD_NOTICE : undefined}
+                >
                   <Check className="h-4 w-4 mr-1" />
                   Approve
                 </Button>

@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { errorMessage } from "@/lib/errorMessage";
+import { ON_HOLD_NOTICE } from "@/lib/projectState";
 import { Button } from "@/components/ui/button";
 import WorkDataSheet from "@/components/WorkDataSheet";
 import { CollapsibleSection } from "@/components/CollapsibleSection";
@@ -52,6 +53,7 @@ interface Row {
   engineer_name: string | null;
   scheduled_date: string | null;
   scheduled_end_date: string | null;
+  on_hold?: boolean | null;
   created_at: string;
   job_number: string | null;
   quoted_amount: number | null;
@@ -136,7 +138,7 @@ type PendingQuote = {
   project_id: string;
   grand_total: number;
   status: string;
-  project: { title: string; status?: string | null; archived?: boolean | null } | null;
+  project: { title: string; status?: string | null; archived?: boolean | null; on_hold?: boolean | null } | null;
 };
 
 type DashboardData = {
@@ -181,14 +183,14 @@ function AdminHome() {
         supabase
           .from("projects")
           .select(
-            `id,title,service,status,location,scheduled_date,scheduled_end_date,created_at,job_number,client_id,engineer_id,work_comment,quotations(project_id,grand_total,payment_status,created_at)`,
+            `id,title,service,status,location,scheduled_date,scheduled_end_date,created_at,job_number,client_id,engineer_id,work_comment,on_hold,quotations(project_id,grand_total,payment_status,created_at)`,
           )
           .eq("archived", false)
           .order("created_at", { ascending: false }),
         supabase.from("project_vendor_assignments").select("project_id,cost"),
         supabase
           .from("quotations")
-          .select("id,project_id,grand_total,status, project:projects(title,status,archived)")
+          .select("id,project_id,grand_total,status, project:projects(title,status,archived,on_hold)")
           .eq("status", "sent"),
         supabase
           .from("project_vendor_assignments")
@@ -364,6 +366,10 @@ function AdminHome() {
   async function schedule(p: Row) {
     if (p.status === "rejected") {
       toast.error("This project was rejected and is closed.");
+      return;
+    }
+    if (p.on_hold) {
+      toast.error(ON_HOLD_NOTICE);
       return;
     }
     const startDate = window.prompt("Schedule start date (YYYY-MM-DD)", p.scheduled_date ?? "");
@@ -608,7 +614,14 @@ function AdminHome() {
             {pendingQuotes.map((q) => (
               <li key={q.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
                 <div className="min-w-0">
-                  <div className="font-medium truncate">{q.project?.title ?? "—"}</div>
+                  <div className="flex items-center gap-2">
+                    <div className="truncate font-medium">{q.project?.title ?? "—"}</div>
+                    {q.project?.on_hold && (
+                      <span className="inline-flex h-6 shrink-0 items-center rounded-full border border-amber-300 bg-amber-100 px-2.5 text-xs font-semibold text-amber-900">
+                        On hold
+                      </span>
+                    )}
+                  </div>
                   <div className="text-sm text-muted-foreground">
                     Total: {Number(q.grand_total).toFixed(2)}
                   </div>
@@ -623,6 +636,7 @@ function AdminHome() {
                     quotationId={q.id}
                     projectId={q.project_id}
                     projectStatus={q.project?.status}
+                    onHold={q.project?.on_hold === true}
                     onDecided={load}
                   />
                 </div>

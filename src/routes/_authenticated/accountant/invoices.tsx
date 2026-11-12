@@ -16,6 +16,8 @@ import { toast } from "sonner";
 import { logAudit } from "@/lib/auditLog";
 import { AlertTriangle, ExternalLink, Flag, Printer, Wallet } from "lucide-react";
 import { getUserCached } from "@/lib/auth-cache";
+import { ON_HOLD_NOTICE } from "@/lib/projectState";
+import { errorMessage } from "@/lib/errorMessage";
 import { useMyRoles } from "@/lib/auth";
 import { resolvePrimaryRole } from "@/lib/requireRole";
 import { Textarea } from "@/components/ui/textarea";
@@ -111,6 +113,8 @@ function InvoicesPage() {
   const [availableQuotations, setAvailableQuotations] = useState<ApprovableQuotation[]>([]);
   const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
   const [blockedProjects, setBlockedProjects] = useState<StuckProject[]>([]);
+  // Projects on hold: the database refuses new or sent invoices for them, so the buttons are off.
+  const [heldProjectIds, setHeldProjectIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState<ApprovableQuotation | null>(null);
   const [dueDate, setDueDate] = useState("");
@@ -348,12 +352,23 @@ function InvoicesPage() {
       setBlockedProjects(stuck);
     }
 
+    const { data: heldRows, error: heldError } = await (supabase.from("projects") as any)
+      .select("id")
+      .eq("on_hold", true);
+    if (!heldError) {
+      setHeldProjectIds(new Set(((heldRows ?? []) as { id: string }[]).map((r) => r.id)));
+    }
+
     setLoading(false);
   }
 
   function openCreateDialog(quotation: ApprovableQuotation) {
     if (quotation.project_status === "rejected") {
       toast.error("This project was rejected and is closed.");
+      return;
+    }
+    if (heldProjectIds.has(quotation.project_id)) {
+      toast.error(ON_HOLD_NOTICE);
       return;
     }
     setCreating(quotation);
@@ -451,7 +466,7 @@ function InvoicesPage() {
       setCreating(null);
       await loadData();
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessage(error, "Could not create the invoice");
       toast.error(message);
     } finally {
       setSaving(false);
@@ -549,7 +564,7 @@ function InvoicesPage() {
       setSendTarget(null);
       await loadData();
     } catch (error: unknown) {
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(errorMessage(error, "Could not send the invoice"));
       setSendTarget(null);
       await loadData();
     } finally {
@@ -767,7 +782,8 @@ function InvoicesPage() {
                       <Button
                         className="flex-1 sm:flex-none"
                         onClick={() => openCreateDialog(q)}
-                        disabled={q.do_not_invoice}
+                        disabled={q.do_not_invoice || heldProjectIds.has(q.project_id)}
+                        title={heldProjectIds.has(q.project_id) ? ON_HOLD_NOTICE : undefined}
                       >
                         Create invoice
                       </Button>
@@ -933,7 +949,16 @@ function InvoicesPage() {
                         <Button
                           variant="outline"
                           onClick={() => setSendTarget(inv)}
-                          disabled={flag.flagged || sending}
+                          disabled={
+                            flag.flagged ||
+                            sending ||
+                            (!!flag.project_id && heldProjectIds.has(flag.project_id))
+                          }
+                          title={
+                            flag.project_id && heldProjectIds.has(flag.project_id)
+                              ? ON_HOLD_NOTICE
+                              : undefined
+                          }
                         >
                           Send invoice
                         </Button>
