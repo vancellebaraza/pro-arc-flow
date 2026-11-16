@@ -15,6 +15,7 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
 import { getUserCached } from "@/lib/auth-cache";
@@ -71,6 +72,20 @@ interface Props {
 }
 
 const ON_HOLD_FILTER = "__on_hold";
+const COMMENT_MAX_LENGTH = 1000;
+const COMMENT_PREVIEW_LENGTH = 140;
+
+/** One-line-safe preview: collapse whitespace and cut at ~140 characters on a word boundary. */
+function commentPreview(comment: string) {
+  const flat = comment.replace(/\s+/g, " ").trim();
+  if (flat.length <= COMMENT_PREVIEW_LENGTH) return { text: flat, truncated: false };
+  const cut = flat.slice(0, COMMENT_PREVIEW_LENGTH);
+  const lastSpace = cut.lastIndexOf(" ");
+  return {
+    text: (lastSpace > COMMENT_PREVIEW_LENGTH * 0.6 ? cut.slice(0, lastSpace) : cut).trimEnd(),
+    truncated: true,
+  };
+}
 
 function getProgress(status: string, amountDue: number | null) {
   if (status === "rejected") return "Rejected";
@@ -112,6 +127,8 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
   const [holdReason, setHoldReason] = useState("");
   const [resumeRow, setResumeRow] = useState<Row | null>(null);
   const [holdBusy, setHoldBusy] = useState(false);
+  const [commentRow, setCommentRow] = useState<Row | null>(null);
+  const [commentDraft, setCommentDraft] = useState("");
 
   useEffect(() => {
     supabase
@@ -297,13 +314,22 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
     load();
   }, [load]);
 
+  function openComment(r: Row) {
+    setCommentDraft(r.comment);
+    setCommentRow(r);
+  }
+
   async function saveComment(id: string, value: string) {
+    const comment = value.slice(0, COMMENT_MAX_LENGTH);
     setSavingCommentIds((current) => new Set(current).add(id));
-    const { error } = await supabase.from("projects").update({ work_comment: value }).eq("id", id);
+    const { error } = await supabase.from("projects").update({ work_comment: comment }).eq("id", id);
     if (error) {
       toast.error(error.message);
     } else {
       toast.success("Comment saved");
+      setRows((prev) => prev.map((row) => (row.id === id ? { ...row, comment } : row)));
+      onCommentChange(id, comment);
+      setCommentRow(null);
     }
     setSavingCommentIds((current) => {
       const next = new Set(current);
@@ -815,32 +841,31 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
                     {r.workDoneDate ? new Date(r.workDoneDate).toLocaleDateString() : "—"}
                   </td>
                   <td className="border-b px-3 align-middle">
-                    <div className="flex w-full items-center gap-1">
-                      <Input
-                        value={r.comment}
-                        className="h-9 min-w-0 flex-1 text-sm"
-                        onChange={(e) => {
-                          const comment = e.target.value;
-                          setRows((prev) =>
-                            prev.map((row) => (row.id === r.id ? { ...row, comment } : row)),
-                          );
-                          onCommentChange(r.id, comment);
-                        }}
-                        aria-label={`Comment for ${r.title}`}
-                      />
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="outline"
-                        className="h-9 w-9 shrink-0"
-                        onClick={() => void saveComment(r.id, r.comment)}
-                        disabled={savingCommentIds.has(r.id)}
-                        aria-label={`Save comment for ${r.title}`}
-                        title="Save comment"
-                      >
-                        <Save className="h-4 w-4" />
-                      </Button>
-                    </div>
+                    {(() => {
+                      const preview = commentPreview(r.comment);
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => openComment(r)}
+                          aria-label={`Open comment for ${r.title}`}
+                          className="glass-trigger flex h-11 w-full cursor-pointer items-center rounded-xl px-3 text-left text-sm leading-[1.25rem]"
+                        >
+                          {preview.text ? (
+                            <span className="line-clamp-2 break-words">
+                              {preview.text}
+                              {preview.truncated && (
+                                <>
+                                  {"… "}
+                                  <span className="font-medium text-primary">Read more</span>
+                                </>
+                              )}
+                            </span>
+                          ) : (
+                            <span className="text-muted-foreground">Add comment…</span>
+                          )}
+                        </button>
+                      );
+                    })()}
                   </td>
                   <td className="border-b px-3 align-middle">
                     <span
@@ -1003,6 +1028,86 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
           )}
         </table>
       </div>
+      <Dialog
+        open={!!commentRow}
+        onOpenChange={(open) => {
+          if (!open && !(commentRow && savingCommentIds.has(commentRow.id))) setCommentRow(null);
+        }}
+      >
+        <DialogContent className="glass-panel max-w-xl rounded-3xl border-0 p-0">
+          {commentRow && (
+            <div className="grid gap-4 p-6">
+              <DialogHeader className="pr-8">
+                <DialogTitle className="text-xl">{commentRow.title}</DialogTitle>
+                <DialogDescription>
+                  {commentRow.jobNo} · {commentRow.location || "No location"}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="glass-field grid grid-cols-2 gap-x-4 gap-y-2 rounded-2xl p-3 text-sm">
+                <div>
+                  <p className="text-xs text-muted-foreground">Progress</p>
+                  <p className="font-medium">{commentRow.progress}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Engineer</p>
+                  <p className="font-medium">{commentRow.engineer ?? "—"}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Client</p>
+                  <p className="font-medium">{commentRow.clientName ?? "—"}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Quoted</p>
+                  <p className="font-medium tabular-nums">{fmt(commentRow.quotedAmt)}</p>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="work-comment" className="text-sm font-medium">
+                  Comment
+                </label>
+                <Textarea
+                  id="work-comment"
+                  value={commentDraft}
+                  onChange={(e) => setCommentDraft(e.target.value.slice(0, COMMENT_MAX_LENGTH))}
+                  maxLength={COMMENT_MAX_LENGTH}
+                  rows={8}
+                  placeholder="Write a comment…"
+                  className="glass-field max-h-[40vh] resize-none rounded-2xl"
+                />
+                <p
+                  className={`text-right text-xs tabular-nums ${
+                    commentDraft.length >= COMMENT_MAX_LENGTH
+                      ? "text-destructive"
+                      : "text-muted-foreground"
+                  }`}
+                >
+                  {commentDraft.length} / {COMMENT_MAX_LENGTH}
+                </p>
+              </div>
+              <DialogFooter className="gap-2 sm:gap-0">
+                <Button
+                  variant="outline"
+                  className="rounded-full"
+                  onClick={() => setCommentRow(null)}
+                  disabled={savingCommentIds.has(commentRow.id)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  className="rounded-full"
+                  onClick={() => void saveComment(commentRow.id, commentDraft)}
+                  disabled={
+                    savingCommentIds.has(commentRow.id) || commentDraft === commentRow.comment
+                  }
+                >
+                  <Save className="mr-1 h-4 w-4" />
+                  {savingCommentIds.has(commentRow.id) ? "Saving…" : "Save comment"}
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
       <Dialog
         open={!!holdRow}
         onOpenChange={(open) => {
