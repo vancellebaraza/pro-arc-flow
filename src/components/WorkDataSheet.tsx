@@ -4,7 +4,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { downloadCsv } from "@/lib/pdf";
-import { FileDown, Pencil, Calendar, Trash2, Filter, Save, PauseCircle, PlayCircle } from "lucide-react";
+import { FileDown, Pencil, Calendar, Trash2, Filter, Save, PauseCircle } from "lucide-react";
 import { FaRecycle, FaUndo } from "react-icons/fa";
 import DeleteProjectDialog from "@/components/DeleteProjectDialog";
 import { errorMessage } from "@/lib/errorMessage";
@@ -24,7 +24,8 @@ import { useProjectSearchParam } from "@/hooks/useProjectSearchParam";
 import { matchesProjectSearch } from "@/lib/projectSearch";
 import { useMyRoles } from "@/lib/auth";
 import { Textarea } from "@/components/ui/textarea";
-import { ON_HOLD_NOTICE, canManageHold, canPutOnHold } from "@/lib/projectState";
+import { ON_HOLD_NOTICE, canManageHold } from "@/lib/projectState";
+import HeldProjectsPanel from "@/components/HeldProjectsPanel";
 
 interface Row {
   id: string;
@@ -53,6 +54,7 @@ interface Row {
   progress: string;
   progressSet: boolean;
   clientName: string | null;
+  billTo: string | null;
   onHold: boolean;
   onHoldReason: string | null;
   onHoldAt: string | null;
@@ -123,10 +125,7 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
   const [restoringProjectId, setRestoringProjectId] = useState<string | null>(null);
   const { roles } = useMyRoles();
   const canHold = canManageHold(roles);
-  const [holdRow, setHoldRow] = useState<Row | null>(null);
-  const [holdReason, setHoldReason] = useState("");
-  const [resumeRow, setResumeRow] = useState<Row | null>(null);
-  const [holdBusy, setHoldBusy] = useState(false);
+  const [heldPanelOpen, setHeldPanelOpen] = useState(false);
   const [commentRow, setCommentRow] = useState<Row | null>(null);
   const [commentDraft, setCommentDraft] = useState("");
 
@@ -144,7 +143,7 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
     setLoading(true);
     const { data: projects } = await (supabase.from("projects") as any)
       .select(
-        "id,job_number,client_id,title,service,location,status,created_at,updated_at,work_comment,engineer_id,on_hold,on_hold_reason,on_hold_at,on_hold_by,quotations(id,grand_total,created_at)",
+        "id,job_number,client_id,title,service,location,status,created_at,updated_at,work_comment,engineer_id,client_display_name,on_hold,on_hold_reason,on_hold_at,on_hold_by,quotations(id,grand_total,created_at)",
       )
       .eq("archived", false)
       .order("created_at", { ascending: false });
@@ -275,6 +274,7 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
         date: p.created_at,
         engineer: p.engineer_id ? engineerNames[p.engineer_id] || null : null,
         clientName: p.client_id ? engineerNames[p.client_id] || null : null,
+        billTo: p.client_display_name ?? null,
         onHold: p.on_hold === true,
         onHoldReason: p.on_hold_reason ?? null,
         onHoldAt: p.on_hold_at ?? null,
@@ -382,34 +382,6 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
     if (error) return toast.error(errorMessage(error, "Could not update the schedule"));
     toast.success("Schedule updated");
     load();
-  }
-
-  async function confirmHold() {
-    const reason = holdReason.trim();
-    if (!holdRow || !reason) return;
-    setHoldBusy(true);
-    const { error } = await (supabase.from("projects") as any)
-      .update({ on_hold: true, on_hold_reason: reason })
-      .eq("id", holdRow.id);
-    setHoldBusy(false);
-    if (error) return toast.error(errorMessage(error, "Could not put the project on hold"));
-    toast.success("Project put on hold");
-    setHoldRow(null);
-    setHoldReason("");
-    await load();
-  }
-
-  async function confirmResume() {
-    if (!resumeRow) return;
-    setHoldBusy(true);
-    const { error } = await (supabase.from("projects") as any)
-      .update({ on_hold: false })
-      .eq("id", resumeRow.id);
-    setHoldBusy(false);
-    if (error) return toast.error(errorMessage(error, "Could not resume the project"));
-    toast.success("Project resumed");
-    setResumeRow(null);
-    await load();
   }
 
   function openVendorDialog(r: Row) {
@@ -603,6 +575,17 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
           >
             <FaRecycle className="h-4 w-4" />
           </Button>
+          {canHold && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setHeldPanelOpen(true)}
+              className="gap-1.5 transition-transform duration-150 active:scale-[0.97]"
+            >
+              <PauseCircle className="h-4 w-4" aria-hidden="true" />
+              Held projects
+            </Button>
+          )}
           <select
             value={progressFilter}
             onChange={(e) => setProgressFilter(e.target.value)}
@@ -784,7 +767,15 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
               </tr>
             ) : (
               displayedRows.map((r, i) => (
-                <tr key={r.id} className="group h-14 transition-colors hover:bg-[color-mix(in_oklch,var(--foreground)_4%,var(--card))]">
+                <tr
+                  key={r.id}
+                  aria-disabled={r.onHold || undefined}
+                  className={`group h-14 transition-colors hover:bg-[color-mix(in_oklch,var(--foreground)_4%,var(--card))] ${
+                    r.onHold
+                      ? "text-muted-foreground [&>td]:bg-[color-mix(in_oklch,var(--muted)_70%,var(--card))]"
+                      : ""
+                  }`}
+                >
                   <td className="sticky left-0 z-10 border-b bg-card px-3 align-middle tabular-nums group-hover:bg-[color-mix(in_oklch,var(--foreground)_4%,var(--card))]">
                     {i + 1}
                   </td>
@@ -842,7 +833,10 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
                   </td>
                   <td className="border-b px-3 align-middle">
                     {(() => {
-                      const preview = commentPreview(r.comment);
+                      // A held project shows its hold reason as the comment until a real comment is written.
+                      const preview = commentPreview(
+                        r.comment || (r.onHold && r.onHoldReason ? `On hold: ${r.onHoldReason}` : ""),
+                      );
                       return (
                         <button
                           type="button"
@@ -911,7 +905,8 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
                         variant="ghost"
                         className="h-9 min-w-11 px-2"
                         onClick={() => openVendorDialog(r)}
-                        title="Vendor cost"
+                        disabled={r.onHold}
+                        title={r.onHold ? ON_HOLD_NOTICE : "Vendor cost"}
                       >
                         <span className="text-sm font-semibold">KES</span>
                       </Button>
@@ -920,6 +915,8 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
                         variant="ghost"
                         className="h-9 w-9 px-0"
                         onClick={() => openEdit(r)}
+                        disabled={r.onHold}
+                        title={r.onHold ? ON_HOLD_NOTICE : "Edit project"}
                       >
                         <Pencil className="h-4 w-4" />
                       </Button>
@@ -939,36 +936,13 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
                       >
                         <Calendar className="h-4 w-4" />
                       </Button>
-                      {canHold && r.onHold && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-9 gap-1 px-2 transition-transform active:scale-[0.97]"
-                          onClick={() => setResumeRow(r)}
-                        >
-                          <PlayCircle className="h-4 w-4" aria-hidden="true" />
-                          Resume project
-                        </Button>
-                      )}
-                      {canHold && !r.onHold && canPutOnHold(r.status) && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-9 gap-1 px-2 transition-transform active:scale-[0.97]"
-                          onClick={() => {
-                            setHoldReason("");
-                            setHoldRow(r);
-                          }}
-                        >
-                          <PauseCircle className="h-4 w-4" aria-hidden="true" />
-                          Put on hold
-                        </Button>
-                      )}
                       <DeleteProjectDialog projectId={r.id} projectTitle={r.title} onDeleted={load}>
                         <Button
                           size="sm"
                           variant="ghost"
                           className="h-9 w-9 px-0 text-destructive hover:text-destructive"
+                          disabled={r.onHold}
+                          title={r.onHold ? ON_HOLD_NOTICE : undefined}
                         >
                           <Trash2 className="h-4 w-4" />
                         </Button>
@@ -1108,65 +1082,12 @@ export default function WorkDataSheet({ onCommentChange }: Props) {
           )}
         </DialogContent>
       </Dialog>
-      <Dialog
-        open={!!holdRow}
-        onOpenChange={(open) => {
-          if (!open && !holdBusy) setHoldRow(null);
-        }}
-      >
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Put on hold — {holdRow?.title}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-2">
-            <label htmlFor="hold-reason" className="text-sm font-medium">
-              Reason <span className="text-destructive">*</span>
-            </label>
-            <Textarea
-              id="hold-reason"
-              value={holdReason}
-              onChange={(e) => setHoldReason(e.target.value)}
-              placeholder="Why is this project on hold?"
-              rows={4}
-              autoFocus
-            />
-            <p className="text-xs text-muted-foreground">
-              The project keeps its stage. Stage changes are blocked until it is resumed.
-            </p>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setHoldRow(null)} disabled={holdBusy}>
-              Cancel
-            </Button>
-            <Button onClick={confirmHold} disabled={holdBusy || !holdReason.trim()}>
-              {holdBusy ? "Saving..." : "Confirm"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-      <Dialog
-        open={!!resumeRow}
-        onOpenChange={(open) => {
-          if (!open && !holdBusy) setResumeRow(null);
-        }}
-      >
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Resume project — {resumeRow?.title}</DialogTitle>
-          </DialogHeader>
-          <p className="text-sm text-muted-foreground">
-            The project continues from its current stage and the hold reason is cleared.
-          </p>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setResumeRow(null)} disabled={holdBusy}>
-              Cancel
-            </Button>
-            <Button onClick={confirmResume} disabled={holdBusy}>
-              {holdBusy ? "Resuming..." : "Resume project"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <HeldProjectsPanel
+        open={heldPanelOpen}
+        onOpenChange={setHeldPanelOpen}
+        rows={rows}
+        onChanged={load}
+      />
       <Dialog open={!!editingId} onOpenChange={(open) => !open && setEditingId(null)}>
         <DialogContent>
           <DialogHeader>

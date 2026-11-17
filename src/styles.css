@@ -302,7 +302,58 @@
     }
   }
 
+  /* Held projects panel (animate skill: occasional modal -> short ease-out, transform/opacity
+     only, never from scale(0), exit a little faster than enter, off under reduced motion). */
+  .hold-panel[data-state="open"] {
+    animation: hold-in 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
+  }
+  .hold-panel[data-state="closed"] {
+    animation: hold-out 150ms cubic-bezier(0.23, 1, 0.32, 1) both;
+  }
+  .hold-overlay[data-state="open"] {
+    animation: hold-fade-in 200ms ease-out both;
+  }
+  .hold-overlay[data-state="closed"] {
+    animation: hold-fade-out 150ms ease-out both;
+  }
+  @keyframes hold-in {
+    from {
+      opacity: 0;
+      scale: 0.97;
+      translate: 0 8px;
+    }
+    to {
+      opacity: 1;
+      scale: 1;
+      translate: 0 0;
+    }
+  }
+  @keyframes hold-out {
+    from {
+      opacity: 1;
+      scale: 1;
+    }
+    to {
+      opacity: 0;
+      scale: 0.98;
+    }
+  }
+  @keyframes hold-fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes hold-fade-out {
+    to {
+      opacity: 0;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
+    .hold-panel[data-state],
+    .hold-overlay[data-state] {
+      animation-name: none !important;
+    }
     .press:hover,
     .press:active {
       transform: none !important;
