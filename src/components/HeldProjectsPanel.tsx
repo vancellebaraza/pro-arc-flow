@@ -115,7 +115,7 @@ export default function HeldProjectsPanel({ open, onOpenChange, rows, onChanged 
         <DialogPrimitive.Overlay className="hold-overlay fixed inset-0 z-50 bg-black/30 backdrop-blur-[3px]" />
         <DialogPrimitive.Content
           aria-describedby={undefined}
-          className="hold-panel glass-panel fixed inset-x-4 top-4 z-50 mx-auto flex max-h-[calc(100dvh-2rem)] max-w-2xl flex-col overflow-hidden rounded-[22px] text-foreground sm:top-[8vh] sm:max-h-[calc(100vh-120px)]"
+          className="hold-panel hold-glass fixed inset-x-4 top-4 z-50 mx-auto flex max-h-[calc(100dvh-2rem)] max-w-2xl flex-col overflow-hidden rounded-[22px] text-foreground sm:top-[8vh] sm:max-h-[calc(100vh-120px)]"
         >
           <header className="flex shrink-0 items-center gap-3 border-b border-black/10 px-4 py-3 dark:border-white/10">
             <DialogPrimitive.Close asChild>
