@@ -410,7 +410,7 @@ function ProjectViewerDetail() {
                       rel="noreferrer"
                       className="block rounded-2xl overflow-hidden border bg-card"
                     >
-                      <img src={u} alt={`worksheet photo ${i + 1}`} className="w-full h-32 object-cover" />
+                      <img src={u} alt={`worksheet photo ${i + 1}`} className="aspect-[4/3] w-full bg-muted/40 object-contain" />
                     </a>
                   ))}
                 </div>

@@ -197,7 +197,7 @@ export default function WorksheetDetailsDialog({ projectId, projectTitle }: Prop
                       <img
                         src={url}
                         alt={`Worksheet before image ${index + 1}`}
-                        className="h-32 w-full object-cover"
+                        className="aspect-[4/3] w-full bg-muted/40 object-contain"
                       />
                     </a>
                   ))}

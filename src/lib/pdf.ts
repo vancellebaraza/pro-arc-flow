@@ -628,16 +628,44 @@ export async function generateWorksheetPdf(doc: jsPDF, w: WorksheetPdfInput) {
     fy += 6;
 
     const imgData = await Promise.all(w.imagesBefore.map((img) => urlToDataUrl(img)));
-    const imageYStart = fy;
-    const imageWidth = 60;
-    const imageHeight = 45;
-    imgData.forEach((img, index) => {
-      if (!img) return;
-      const x = 14 + (index % 3) * (imageWidth + 10);
-      const yPos = imageYStart + Math.floor(index / 3) * (imageHeight + 10);
-      doc.addImage(img, x, yPos, imageWidth, imageHeight);
-    });
-    fy += Math.ceil(w.imagesBefore.length / 3) * (imageHeight + 10);
+    // Layout: 3 columns across the 186mm text width. Each image is fitted inside its
+    // cell with its aspect ratio kept (never stretched/cropped). Before each row we check
+    // the room left on the page and start a new page when it will not fit.
+    const pageH = doc.internal.pageSize.getHeight();
+    const bottomMargin = 15;
+    const topMargin = 20;
+    const cols = 3;
+    const gap = 6;
+    const cellW = (186 - gap * (cols - 1)) / cols;
+    const cellH = 58;
+    const valid = imgData.filter((d): d is string => !!d);
+    for (let i = 0; i < valid.length; i += cols) {
+      if (fy + cellH > pageH - bottomMargin) {
+        doc.addPage();
+        fy = topMargin;
+      }
+      for (let c = 0; c < cols && i + c < valid.length; c++) {
+        const img = valid[i + c];
+        const cellX = 14 + c * (cellW + gap);
+        try {
+          const props = doc.getImageProperties(img);
+          const scale = Math.min(cellW / props.width, cellH / props.height);
+          const w2 = props.width * scale;
+          const h2 = props.height * scale;
+          doc.addImage(
+            img,
+            getImageTypeFromDataUrl(img),
+            cellX + (cellW - w2) / 2,
+            fy + (cellH - h2) / 2,
+            w2,
+            h2,
+          );
+        } catch (err) {
+          console.error("Failed to draw worksheet image:", err);
+        }
+      }
+      fy += cellH + gap;
+    }
   }
   if (fy > 240) {
     doc.addPage();

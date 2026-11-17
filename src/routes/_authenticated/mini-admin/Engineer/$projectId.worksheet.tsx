@@ -488,7 +488,7 @@ function WorksheetPage() {
                 <img
                   src={u}
                   alt={`Before ${i + 1}`}
-                  className="rounded border h-28 w-full object-cover"
+                  className="rounded border aspect-[4/3] w-full bg-muted/40 object-contain"
                 />
                 <button
                   type="button"
