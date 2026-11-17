@@ -115,9 +115,9 @@ export default function HeldProjectsPanel({ open, onOpenChange, rows, onChanged 
         <DialogPrimitive.Overlay className="hold-overlay fixed inset-0 z-50 bg-black/30 backdrop-blur-[3px]" />
         <DialogPrimitive.Content
           aria-describedby={undefined}
-          className="hold-panel glass-panel fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[calc(100vw-2rem)] max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[22px] text-foreground"
+          className="hold-panel glass-panel fixed inset-x-4 top-4 z-50 mx-auto flex max-h-[calc(100dvh-2rem)] max-w-2xl flex-col overflow-hidden rounded-[22px] text-foreground sm:top-[8vh] sm:max-h-[calc(100vh-120px)]"
         >
-          <header className="flex items-center gap-3 border-b border-black/10 px-4 py-3 dark:border-white/10">
+          <header className="flex shrink-0 items-center gap-3 border-b border-black/10 px-4 py-3 dark:border-white/10">
             <DialogPrimitive.Close asChild>
               <Button
                 type="button"
@@ -136,7 +136,7 @@ export default function HeldProjectsPanel({ open, onOpenChange, rows, onChanged 
           </header>
 
           {pending ? (
-            <div className="flex-1 overflow-y-auto p-5">
+            <div className="min-h-0 flex-1 overflow-y-auto p-5">
               <h3 className="font-semibold">
                 {pending.mode === "hold" ? "Put on hold" : "Resume project"}
               </h3>
@@ -187,7 +187,7 @@ export default function HeldProjectsPanel({ open, onOpenChange, rows, onChanged 
             </div>
           ) : (
             <>
-              <div className="space-y-3 px-4 pt-3">
+              <div className="shrink-0 space-y-3 px-4 pt-3">
                 <div role="tablist" aria-label="Hold lists" className="glass-field flex gap-1 rounded-xl p-1">
                   {(
                     [
@@ -227,7 +227,7 @@ export default function HeldProjectsPanel({ open, onOpenChange, rows, onChanged 
                 </div>
               </div>
 
-              <ul className="flex-1 space-y-2 overflow-y-auto p-4">
+              <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-4">
                 {shown.length === 0 && (
                   <li className="py-10 text-center text-sm text-muted-foreground">
                     {q
