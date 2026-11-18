@@ -19,6 +19,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
+import { errorMessage } from "@/lib/errorMessage";
+import { nairobiToday } from "@/lib/generalLedger";
 
 export interface EditableAllocation {
   invoice_id: string;
@@ -140,13 +142,29 @@ export function EditPaymentDialog({ payment, onClose, onDone }: Props) {
     accountId !== (payment.deposit_account_id ?? "") ||
     payment.allocations.some((a) => allocAmount(a) !== round2(a.amount_applied));
 
+  // No future payment dates (Nairobi calendar). A date already saved on the payment is left alone,
+  // so an older row is not locked out of other corrections.
+  const today = nairobiToday();
+  const dateInFuture = date > today && date !== payment.received_date;
+
   const reasonOk = reason.trim().length > 0;
   const balanced = payment.allocations.length === 0 || difference === 0;
   const canSave =
-    amountValid && !!date && !!accountId && !allocProblem && balanced && reasonOk && changed;
+    amountValid &&
+    !!date &&
+    !dateInFuture &&
+    !!accountId &&
+    !allocProblem &&
+    balanced &&
+    reasonOk &&
+    changed;
 
   async function save() {
     if (!payment || inFlight.current || !canSave) return;
+    if (date > nairobiToday() && date !== payment.received_date) {
+      toast.error("The payment date cannot be in the future.");
+      return;
+    }
     inFlight.current = true;
     setSaving(true);
     try {
@@ -176,7 +194,7 @@ export function EditPaymentDialog({ payment, onClose, onDone }: Props) {
       onClose();
       await onDone();
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorMessage(e, "Could not save the correction."));
       setConfirming(false);
     } finally {
       inFlight.current = false;
@@ -271,7 +289,17 @@ export function EditPaymentDialog({ payment, onClose, onDone }: Props) {
                 </div>
                 <div className="space-y-2">
                   <Label>Received date</Label>
-                  <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+                  <Input
+                    type="date"
+                    max={today}
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                  />
+                  {dateInFuture && (
+                    <p className="text-xs text-destructive">
+                      The payment date cannot be in the future.
+                    </p>
+                  )}
                 </div>
                 <div className="space-y-2">
                   <Label>Method</Label>
