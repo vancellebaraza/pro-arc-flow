@@ -21,6 +21,8 @@ import { toast } from "sonner";
 import { logAudit } from "@/lib/auditLog";
 import { getUserCached } from "@/lib/auth-cache";
 import { ConfirmDialog } from "@/components/accountant/ConfirmDialog";
+import { errorMessage } from "@/lib/errorMessage";
+import { formatDay, nairobiToday } from "@/lib/generalLedger";
 
 export interface PayableInvoice {
   id: string;
@@ -51,6 +53,8 @@ const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 export function RecordPaymentDialog({ invoice, onClose, onDone }: Props) {
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState("");
+  // YYYY-MM-DD, a Nairobi calendar date. Saved as payments.received_date, which dates the ledger entry.
+  const [paymentDate, setPaymentDate] = useState(() => nairobiToday());
   const [reference, setReference] = useState("");
   const [accounts, setAccounts] = useState<DepositAccount[]>([]);
   const [accountId, setAccountId] = useState("");
@@ -65,6 +69,7 @@ export function RecordPaymentDialog({ invoice, onClose, onDone }: Props) {
     if (!invoice) return;
     setAmount(round2(invoice.total - invoice.paid_so_far).toFixed(2));
     setMethod("");
+    setPaymentDate(nairobiToday());
     setReference("");
     setConfirming(false);
     createdPaymentId.current = null;
@@ -95,6 +100,16 @@ export function RecordPaymentDialog({ invoice, onClose, onDone }: Props) {
       toast.error(`Amount exceeds what is owed (${remaining.toFixed(2)}).`);
       return null;
     }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(paymentDate)) {
+      toast.error("Enter the payment date.");
+      return null;
+    }
+    // Compared as strings: both are YYYY-MM-DD. Checked here as well as via the input's max,
+    // because a typed date can get past max.
+    if (paymentDate > nairobiToday()) {
+      toast.error("The payment date cannot be in the future.");
+      return null;
+    }
     if (!accountId) {
       toast.error("Pick which account this payment landed in.");
       return null;
@@ -118,6 +133,7 @@ export function RecordPaymentDialog({ invoice, onClose, onDone }: Props) {
             client_id: invoice.client_id,
             amount: amt,
             method: method.trim() || null,
+            received_date: paymentDate,
             reference: reference.trim() || null,
             deposit_account_id: accountId,
             created_by: userData.user?.id ?? null,
@@ -145,13 +161,14 @@ export function RecordPaymentDialog({ invoice, onClose, onDone }: Props) {
         invoice_id: invoice.id,
         amount: amt,
         method: method.trim() || null,
+        received_date: paymentDate,
       });
       toast.success("Payment recorded and posted to the ledger.");
       setConfirming(false);
       onClose();
       await onDone();
     } catch (error: unknown) {
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(errorMessage(error, "Could not record the payment."));
       setConfirming(false);
     } finally {
       inFlight.current = false;
@@ -195,6 +212,20 @@ export function RecordPaymentDialog({ invoice, onClose, onDone }: Props) {
               />
             </div>
             <div className="space-y-2">
+              <Label htmlFor="payment-date">Payment date</Label>
+              <Input
+                id="payment-date"
+                type="date"
+                required
+                max={nairobiToday()}
+                value={paymentDate}
+                onChange={(e) => setPaymentDate(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                The day the money was received. This is the date the ledger entry is posted on.
+              </p>
+            </div>
+            <div className="space-y-2">
               <Label>Deposited to</Label>
               <Select value={accountId} onValueChange={setAccountId}>
                 <SelectTrigger>
@@ -235,7 +266,7 @@ export function RecordPaymentDialog({ invoice, onClose, onDone }: Props) {
       <ConfirmDialog
         open={confirming}
         title="Post this payment to the ledger?"
-        description={`${Number(amount || 0).toFixed(2)} from ${invoice.client_name ?? "client"} against ${invoice.invoice_number}. This posts to the general ledger immediately.`}
+        description={`${Number(amount || 0).toFixed(2)} from ${invoice.client_name ?? "client"} against ${invoice.invoice_number}, received on ${formatDay(paymentDate)}. This posts to the general ledger immediately.`}
         confirmLabel="Record payment"
         busy={saving}
         onConfirm={() => void submit()}

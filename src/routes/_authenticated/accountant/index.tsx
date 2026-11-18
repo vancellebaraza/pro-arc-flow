@@ -11,6 +11,7 @@ import {
   round2,
   type AgingRow,
 } from "@/lib/accounting";
+import { formatDay } from "@/lib/generalLedger";
 
 export const Route = createFileRoute("/_authenticated/accountant/")({
   component: AccountantDashboardPage,
@@ -188,6 +189,7 @@ function useRecentPayments() {
         .from("payments")
         .select("id,amount,received_date,method,client_display_name")
         .is("voided_at", null)
+        .order("received_date", { ascending: false })
         .order("created_at", { ascending: false })
         .limit(5);
       if (error) throw new Error(error.message);
@@ -596,9 +598,7 @@ function Recent() {
                   <span className="truncate">
                     {p.client_display_name ?? "Payment"}
                     {p.method ? ` via ${p.method}` : ""}
-                    <span className="ml-2 text-muted-foreground">
-                      {new Date(p.received_date).toLocaleDateString()}
-                    </span>
+                    <span className="ml-2 text-muted-foreground">{formatDay(p.received_date)}</span>
                   </span>
                   <span className="ml-2 shrink-0 font-medium">
                     {formatKes(Number(p.amount) || 0)}

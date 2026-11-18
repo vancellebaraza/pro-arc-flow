@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowDown, ArrowUp } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,6 +14,17 @@ import {
   type EditablePayment,
 } from "@/components/accountant/EditPaymentDialog";
 import { CsvButton } from "@/components/accountant/CsvButton";
+import { ReportDateBar } from "@/components/accountant/ReportDateBar";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { errorMessage } from "@/lib/errorMessage";
+import { formatDay, nairobiToday } from "@/lib/generalLedger";
 import {
   RecordPaymentDialog,
   type PayableInvoice,
@@ -21,6 +33,9 @@ import {
 export const Route = createFileRoute("/_authenticated/accountant/payments")({
   component: PaymentsPage,
 });
+
+// Filtering and sorting happen in the query, so they cover every payment, not just the newest few.
+const PAYMENTS_LIMIT = 200;
 
 interface PaymentRecord {
   id: string;
@@ -40,6 +55,14 @@ function PaymentsPage() {
   const [loading, setLoading] = useState(true);
   const [recording, setRecording] = useState<PayableInvoice | null>(null);
   const [editing, setEditing] = useState<EditablePayment | null>(null);
+  const [paymentsLoading, setPaymentsLoading] = useState(true);
+  const [today] = useState(() => nairobiToday());
+  // Payment date filter (YYYY-MM-DD, empty = no limit) and sort direction. Newest first by default.
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [sortDir, setSortDir] = useState<"desc" | "asc">("desc");
+  // Only the latest request may write results, so a slow older one cannot overwrite a newer one.
+  const paymentsReq = useRef(0);
   const queryClient = useQueryClient();
   const { roles } = useMyRoles();
   const canEdit = roles.includes("admin") || roles.includes("accountant");
@@ -48,17 +71,24 @@ function PaymentsPage() {
     void loadData();
   }, []);
 
+  useEffect(() => {
+    void loadPayments();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [from, to, sortDir]);
+
   async function loadData() {
     setLoading(true);
 
     const { data: invoices, error: invError } = await supabase
       .from("invoices")
-      .select("id,invoice_number,total,client_id,client_display_name,status,job_number,project_title,site_location")
+      .select(
+        "id,invoice_number,total,client_id,client_display_name,status,job_number,project_title,site_location",
+      )
       .in("status", ["sent", "partially_paid"]) // void invoices are excluded by this status list
       .neq("status", "void");
 
     if (invError) {
-      toast.error(invError.message);
+      toast.error(errorMessage(invError, "Could not load open invoices."));
       setLoading(false);
       return;
     }
@@ -95,17 +125,28 @@ function PaymentsPage() {
       .filter((inv) => inv.paid_so_far < inv.total);
 
     setOpenInvoices(open);
+    setLoading(false);
+  }
 
-    const { data: paymentData, error: payError } = await supabase
+  async function loadPayments() {
+    const req = ++paymentsReq.current;
+    setPaymentsLoading(true);
+
+    let query = supabase
       .from("payments")
       .select(
         "id,amount,method,received_date,reference,deposit_account_id,voided_at,void_reason,payment_allocations(invoice_id,amount_applied)",
-      )
-      .order("created_at", { ascending: false })
-      .limit(20);
+      );
+    if (from) query = query.gte("received_date", from);
+    if (to) query = query.lte("received_date", to);
+    const { data: paymentData, error: payError } = await query
+      .order("received_date", { ascending: sortDir === "asc" })
+      .order("created_at", { ascending: sortDir === "asc" })
+      .limit(PAYMENTS_LIMIT);
 
+    if (req !== paymentsReq.current) return;
     if (payError) {
-      toast.error(payError.message);
+      toast.error(errorMessage(payError, "Could not load payments."));
     } else {
       type Row = Omit<PaymentRecord, "allocations"> & {
         payment_allocations: { invoice_id: string; amount_applied: number }[] | null;
@@ -148,6 +189,7 @@ function PaymentsPage() {
           livePaid.set(a.invoice_id, (livePaid.get(a.invoice_id) ?? 0) + Number(a.amount_applied));
         }
       }
+      if (req !== paymentsReq.current) return;
       setPayments(
         rows.map((r) => ({
           id: r.id,
@@ -177,7 +219,11 @@ function PaymentsPage() {
       );
     }
 
-    setLoading(false);
+    if (req === paymentsReq.current) setPaymentsLoading(false);
+  }
+
+  async function refreshAll() {
+    await Promise.all([loadData(), loadPayments()]);
   }
 
   return (
@@ -243,7 +289,7 @@ function PaymentsPage() {
             <CardTitle>Recent payments</CardTitle>
             <CsvButton
               name="payments"
-              headers={["Received", "Amount", "Method", "Reference"]}
+              headers={["Payment date", "Amount", "Method", "Reference"]}
               rows={payments
                 .filter((p) => !p.voided_at)
                 .map((p) => [p.received_date, Number(p.amount), p.method, p.reference])}
@@ -251,43 +297,104 @@ function PaymentsPage() {
           </div>
         </CardHeader>
         <CardContent>
-          {payments.length === 0 ? (
-            <div className="text-sm text-muted-foreground">No payments recorded yet.</div>
+          <ReportDateBar
+            mode="range"
+            today={today}
+            from={from}
+            to={to}
+            onChange={(f, t) => {
+              setFrom(f);
+              setTo(t);
+            }}
+          />
+          {paymentsLoading && payments.length === 0 ? (
+            <div className="text-sm text-muted-foreground">Loading…</div>
+          ) : payments.length === 0 ? (
+            <div className="text-sm text-muted-foreground">
+              {from || to ? "No payments in this date range." : "No payments recorded yet."}
+            </div>
           ) : (
-            <div className="space-y-2">
-              {payments.map((p) => (
-                <div
-                  key={p.id}
-                  className={`flex flex-col gap-3 rounded-lg border p-4 text-sm sm:flex-row sm:items-center sm:justify-between ${p.voided_at ? "opacity-70" : ""}`}
-                >
-                  <div className="min-w-0 break-words">
-                    <span className={p.voided_at ? "line-through" : ""}>
-                      {Number(p.amount).toFixed(2)} {p.method ? `via ${p.method}` : ""}{" "}
-                      {p.reference ? `• ${p.reference}` : ""}
-                    </span>
-                    {p.voided_at && (
-                      <div className="mt-1 flex flex-wrap items-center gap-2">
-                        <Badge variant="outline" className="bg-muted text-muted-foreground">
-                          Reversed
-                        </Badge>
-                        {p.void_reason && (
-                          <span className="text-xs text-muted-foreground">{p.void_reason}</span>
+            <div
+              className={paymentsLoading ? "opacity-60 transition-opacity" : "transition-opacity"}
+            >
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead
+                      aria-sort={sortDir === "desc" ? "descending" : "ascending"}
+                      className="whitespace-nowrap"
+                    >
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1 font-medium hover:text-foreground"
+                        onClick={() => setSortDir((d) => (d === "desc" ? "asc" : "desc"))}
+                        title={
+                          sortDir === "desc"
+                            ? "Newest first. Click for oldest first."
+                            : "Oldest first. Click for newest first."
+                        }
+                      >
+                        Payment date
+                        {sortDir === "desc" ? (
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        ) : (
+                          <ArrowUp className="h-3.5 w-3.5" />
                         )}
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 items-center justify-between gap-3 sm:justify-end">
-                    <span className="text-muted-foreground">
-                      {new Date(p.received_date).toLocaleDateString()}
-                    </span>
-                    {canEdit && !p.voided_at && (
-                      <Button variant="outline" size="sm" onClick={() => setEditing(p)}>
-                        Edit
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              ))}
+                      </button>
+                    </TableHead>
+                    <TableHead className="text-right">Amount</TableHead>
+                    <TableHead>Method</TableHead>
+                    <TableHead>Reference</TableHead>
+                    <TableHead className="text-right">
+                      <span className="sr-only">Status and actions</span>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {payments.map((p) => (
+                    <TableRow key={p.id} className={p.voided_at ? "opacity-70" : ""}>
+                      <TableCell className="whitespace-nowrap">
+                        <span className={p.voided_at ? "line-through" : ""}>
+                          {formatDay(p.received_date)}
+                        </span>
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        <span className={p.voided_at ? "line-through" : ""}>
+                          {Number(p.amount).toFixed(2)}
+                        </span>
+                      </TableCell>
+                      <TableCell className="break-words">{p.method ?? ""}</TableCell>
+                      <TableCell className="break-words">{p.reference ?? ""}</TableCell>
+                      <TableCell className="text-right">
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                          {p.voided_at && (
+                            <>
+                              <Badge variant="outline" className="bg-muted text-muted-foreground">
+                                Reversed
+                              </Badge>
+                              {p.void_reason && (
+                                <span className="text-xs text-muted-foreground">
+                                  {p.void_reason}
+                                </span>
+                              )}
+                            </>
+                          )}
+                          {canEdit && !p.voided_at && (
+                            <Button variant="outline" size="sm" onClick={() => setEditing(p)}>
+                              Edit
+                            </Button>
+                          )}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+              {payments.length >= PAYMENTS_LIMIT && (
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Showing the first {PAYMENTS_LIMIT} payments. Narrow the date range to see others.
+                </p>
+              )}
             </div>
           )}
         </CardContent>
@@ -296,14 +403,14 @@ function PaymentsPage() {
       <RecordPaymentDialog
         invoice={recording}
         onClose={() => setRecording(null)}
-        onDone={() => loadData()}
+        onDone={() => refreshAll()}
       />
 
       <EditPaymentDialog
         payment={editing}
         onClose={() => setEditing(null)}
         onDone={async () => {
-          await loadData();
+          await refreshAll();
           // Other accounts pages (ledger, invoices, cashbook) read the same tables; drop any cached copies.
           await queryClient.invalidateQueries();
         }}
