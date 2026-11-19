@@ -1,0 +1,251 @@
+// Project P&L report. Every figure comes from the database (RPCs project_pnl_summary and
+// project_pnl); the browser only filters, sums the visible rows for the totals line, and formats.
+import { supabase } from "@/integrations/supabase/client";
+import { errorMessage } from "@/lib/errorMessage";
+import { type CsvCell, toCsv } from "@/lib/csv";
+
+export interface PnlSummaryRow {
+  project_id: string;
+  job_number: string | null;
+  title: string | null;
+  location: string | null;
+  status: string | null;
+  revenue: number;
+  costs: number;
+  pending_costs: number;
+  profit: number;
+  margin_pct: number | null;
+  received: number;
+  paid_out: number;
+  cash_position: number;
+}
+
+export interface PnlInvoice {
+  invoice_number: string;
+  issue_date: string;
+  status: string;
+  subtotal: number;
+  vat: number;
+  total: number;
+  received: number;
+}
+
+export interface PnlBill {
+  bill_number: string | null;
+  bill_date: string;
+  description: string | null;
+  vendor: string | null;
+  expense_account: string | null;
+  status: string;
+  amount: number;
+  paid: number;
+  invoice_number: string | null;
+}
+
+export interface PnlDetail {
+  project: {
+    id: string;
+    job_number: string | null;
+    title: string | null;
+    location: string | null;
+    status: string | null;
+    on_hold: boolean;
+  };
+  revenue: number;
+  vat: number;
+  invoiced_total: number;
+  received: number;
+  receivable: number;
+  costs: number;
+  pending_costs: number;
+  paid_out: number;
+  payable: number;
+  profit: number;
+  margin_pct: number | null;
+  cash_position: number;
+  invoices: PnlInvoice[];
+  bills: PnlBill[];
+}
+
+type Rpc = (fn: string, args: Record<string, unknown>) => PromiseLike<{
+  data: unknown;
+  error: { message: string } | null;
+}>;
+const rpc = (fn: string, args: Record<string, unknown>) =>
+  (supabase as unknown as { rpc: Rpc }).rpc(fn, args);
+
+const num = (v: unknown) => Number(v) || 0;
+const numOrNull = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+
+/** Overview rows for projects, dated From to To (empty = no limit). */
+export async function loadPnlSummary(from: string, to: string): Promise<PnlSummaryRow[]> {
+  const { data, error } = await rpc("project_pnl_summary", {
+    p_from: from || null,
+    p_to: to || null,
+  });
+  if (error) throw new Error(errorMessage(error, "Could not load the project P&L."));
+  return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+    project_id: String(r.project_id),
+    job_number: (r.job_number as string | null) ?? null,
+    title: (r.title as string | null) ?? null,
+    location: (r.location as string | null) ?? null,
+    status: (r.status as string | null) ?? null,
+    revenue: num(r.revenue),
+    costs: num(r.costs),
+    pending_costs: num(r.pending_costs),
+    profit: num(r.profit),
+    margin_pct: numOrNull(r.margin_pct),
+    received: num(r.received),
+    paid_out: num(r.paid_out),
+    cash_position: num(r.cash_position),
+  }));
+}
+
+/** Full P&L for one project. */
+export async function loadPnlDetail(projectId: string): Promise<PnlDetail> {
+  const { data, error } = await rpc("project_pnl", { p_project_id: projectId });
+  if (error) throw new Error(errorMessage(error, "Could not load this project's P&L."));
+  const d = (data ?? null) as Record<string, unknown> | null;
+  if (!d || !d.project) throw new Error("Project not found.");
+  const p = d.project as Record<string, unknown>;
+  return {
+    project: {
+      id: String(p.id),
+      job_number: (p.job_number as string | null) ?? null,
+      title: (p.title as string | null) ?? null,
+      location: (p.location as string | null) ?? null,
+      status: (p.status as string | null) ?? null,
+      on_hold: Boolean(p.on_hold),
+    },
+    revenue: num(d.revenue),
+    vat: num(d.vat),
+    invoiced_total: num(d.invoiced_total),
+    received: num(d.received),
+    receivable: num(d.receivable),
+    costs: num(d.costs),
+    pending_costs: num(d.pending_costs),
+    paid_out: num(d.paid_out),
+    payable: num(d.payable),
+    profit: num(d.profit),
+    margin_pct: numOrNull(d.margin_pct),
+    cash_position: num(d.cash_position),
+    invoices: ((d.invoices ?? []) as Record<string, unknown>[]).map((i) => ({
+      invoice_number: String(i.invoice_number ?? ""),
+      issue_date: String(i.issue_date ?? ""),
+      status: String(i.status ?? ""),
+      subtotal: num(i.subtotal),
+      vat: num(i.vat),
+      total: num(i.total),
+      received: num(i.received),
+    })),
+    bills: ((d.bills ?? []) as Record<string, unknown>[]).map((b) => ({
+      bill_number: (b.bill_number as string | null) ?? null,
+      bill_date: String(b.bill_date ?? ""),
+      description: (b.description as string | null) ?? null,
+      vendor: (b.vendor as string | null) ?? null,
+      expense_account: (b.expense_account as string | null) ?? null,
+      status: String(b.status ?? ""),
+      amount: num(b.amount),
+      paid: num(b.paid),
+      invoice_number: (b.invoice_number as string | null) ?? null,
+    })),
+  };
+}
+
+// ---------- formatting (amounts are KES, not cents)
+
+/** 1234.5 -> "1,234.50"; negatives keep the minus sign. */
+export function kes(n: number): string {
+  return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+/** Margin as "100.00%", or "—" when there is no revenue. */
+export function marginText(m: number | null): string {
+  return m === null ? "—" : `${m.toFixed(2)}%`;
+}
+
+export const statusText = (s: string | null) => (s ? s.replace(/_/g, " ") : "—");
+
+// ---------- overview filtering and totals
+
+export type PnlFilter = "all" | "profit" | "loss";
+
+export function filterSummary(rows: PnlSummaryRow[], text: string, filter: PnlFilter): PnlSummaryRow[] {
+  const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return rows.filter((r) => {
+    if (filter === "profit" && !(r.profit > 0)) return false;
+    if (filter === "loss" && !(r.profit < 0)) return false;
+    if (words.length === 0) return true;
+    const hay = [r.job_number, r.title, r.location, r.status].map((v) => (v ?? "").toLowerCase()).join("\n");
+    return words.every((w) => hay.includes(w));
+  });
+}
+
+const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+/** Totals of the rows shown. The margin is recomputed from those totals (null when no revenue). */
+export function totalsOf(rows: PnlSummaryRow[]) {
+  const sum = (f: (r: PnlSummaryRow) => number) => r2(rows.reduce((s, r) => s + f(r), 0));
+  const revenue = sum((r) => r.revenue);
+  const profit = sum((r) => r.profit);
+  return {
+    revenue,
+    costs: sum((r) => r.costs),
+    pending_costs: sum((r) => r.pending_costs),
+    profit,
+    margin_pct: revenue === 0 ? null : r2((profit / revenue) * 100),
+    received: sum((r) => r.received),
+    paid_out: sum((r) => r.paid_out),
+    cash_position: sum((r) => r.cash_position),
+  };
+}
+
+export function summaryCsv(rows: PnlSummaryRow[], period: string): string {
+  const t = totalsOf(rows);
+  const body: CsvCell[][] = rows.map((r) => [
+    r.job_number,
+    r.title,
+    r.location,
+    statusText(r.status),
+    r2(r.revenue),
+    r2(r.costs),
+    r2(r.pending_costs),
+    r2(r.profit),
+    r.margin_pct === null ? "" : r.margin_pct.toFixed(2),
+    r2(r.received),
+    r2(r.paid_out),
+    r2(r.cash_position),
+  ]);
+  body.push([
+    "",
+    "Total",
+    "",
+    "",
+    t.revenue,
+    t.costs,
+    t.pending_costs,
+    t.profit,
+    t.margin_pct === null ? "" : t.margin_pct.toFixed(2),
+    t.received,
+    t.paid_out,
+    t.cash_position,
+  ]);
+  body.push([`Period: ${period}`]);
+  return toCsv(
+    [
+      "Job number",
+      "Project",
+      "Location",
+      "Status",
+      "Revenue (before VAT)",
+      "Costs",
+      "Pending costs",
+      "Profit",
+      "Margin %",
+      "Received",
+      "Paid out",
+      "Cash position",
+    ],
+    body,
+  );
+}

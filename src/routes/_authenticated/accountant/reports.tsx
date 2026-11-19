@@ -18,6 +18,7 @@ import { GeneralLedgerReport } from "@/components/accountant/GeneralLedgerReport
 import { loadAging as loadAgingData, loadLedgerLines, type AgingRow } from "@/lib/accounting";
 import { ReportDateBar } from "@/components/accountant/ReportDateBar";
 import { ProjectProfitReport } from "@/components/accountant/ProjectProfitReport";
+import { ProjectPnlReport } from "@/components/accountant/ProjectPnlReport";
 import { PlDetailControls, PlSection } from "@/components/accountant/ProfitLossDetail";
 import { formatDay, nairobiToday, periodLabel } from "@/lib/generalLedger";
 import { buildTrialBalance } from "@/lib/trialBalance";
@@ -31,7 +32,7 @@ import {
   type LedgerLine,
 } from "@/lib/reportSums";
 
-const REPORT_TABS = ["trial-balance", "pl", "balance-sheet", "aging", "general-ledger", "project-profit"] as const;
+const REPORT_TABS = ["trial-balance", "pl", "balance-sheet", "aging", "general-ledger", "project-profit", "project-pnl"] as const;
 type ReportTab = (typeof REPORT_TABS)[number];
 
 export const Route = createFileRoute("/_authenticated/accountant/reports")({
@@ -466,6 +467,7 @@ function ReportsPage() {
             <TabsTrigger value="aging">AR/AP Aging</TabsTrigger>
             <TabsTrigger value="general-ledger">General Ledger</TabsTrigger>
             <TabsTrigger value="project-profit">Project Profit</TabsTrigger>
+            <TabsTrigger value="project-pnl">Project P&amp;L</TabsTrigger>
           </TabsList>
 
           <TabsContent value="trial-balance">
@@ -583,6 +585,10 @@ function ReportsPage() {
 
           <TabsContent value="project-profit">
             {tab === "project-profit" && <ProjectProfitReport />}
+          </TabsContent>
+
+          <TabsContent value="project-pnl">
+            {tab === "project-pnl" && <ProjectPnlReport />}
           </TabsContent>
 
           <TabsContent value="pl">

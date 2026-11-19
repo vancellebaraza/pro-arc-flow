@@ -26,6 +26,11 @@ import { logAudit } from "@/lib/auditLog";
 import { getUserCached } from "@/lib/auth-cache";
 import { CsvButton } from "@/components/accountant/CsvButton";
 import { ConfirmDialog } from "@/components/accountant/ConfirmDialog";
+import { errorMessage } from "@/lib/errorMessage";
+import { matchesInvoiceSearch } from "@/lib/invoiceSearch";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { Check, ChevronsUpDown, Lock, X } from "lucide-react";
 
 export const Route = createFileRoute("/_authenticated/accountant/bills")({
   component: BillsPage,
@@ -49,6 +54,18 @@ interface ProjectOption {
   location: string | null;
 }
 
+interface InvoiceOption {
+  id: string;
+  invoice_number: string;
+  job_number: string | null;
+  project_title: string | null;
+  site_location: string | null;
+  client_name: string | null;
+  total: number;
+  /** Project the invoice belongs to, through its quotation. Null when it has none. */
+  project_id: string | null;
+}
+
 const isCostOfSalesCode = (code: string) => /^5\d{3}$/.test(code);
 const NO_PROJECT = "__none__";
 
@@ -62,6 +79,8 @@ interface BillRecord {
   amount: number;
   bill_date: string;
   expense_account_id: string;
+  invoice_number: string | null;
+  job_number: string | null;
 }
 
 function BillsPage() {
@@ -83,6 +102,10 @@ function BillsPage() {
   const [description, setDescription] = useState("");
   const [billNumber, setBillNumber] = useState("");
   const [amount, setAmount] = useState("");
+  const [invoices, setInvoices] = useState<InvoiceOption[]>([]);
+  const [invoiceId, setInvoiceId] = useState("");
+  const [invoicePickerOpen, setInvoicePickerOpen] = useState(false);
+  const [invoiceSearch, setInvoiceSearch] = useState("");
 
   useEffect(() => {
     void loadData();
@@ -134,13 +157,48 @@ function BillsPage() {
     }
     setProjects(projectRows);
 
+    // Optional invoice for the bill: live invoices only. Paged so the list is never cut at 1000 rows.
+    const invoiceRows: InvoiceOption[] = [];
+    for (let from = 0; ; from += 1000) {
+      const { data: page, error: invoiceError } = await supabase
+        .from("invoices")
+        .select(
+          "id,invoice_number,total,job_number,project_title,site_location,client_display_name,quotations(project_id)",
+        )
+        .neq("status", "void")
+        .order("created_at", { ascending: false })
+        .order("id")
+        .range(from, from + 999);
+      if (invoiceError) {
+        toast.error(errorMessage(invoiceError, "Could not load invoices."));
+        break;
+      }
+      for (const i of page ?? []) {
+        const q = i.quotations as unknown as { project_id: string | null } | null;
+        invoiceRows.push({
+          id: i.id,
+          invoice_number: i.invoice_number,
+          job_number: i.job_number,
+          project_title: i.project_title,
+          site_location: i.site_location,
+          client_name: i.client_display_name,
+          total: Number(i.total) || 0,
+          project_id: q?.project_id ?? null,
+        });
+      }
+      if (!page || page.length < 1000) break;
+    }
+    setInvoices(invoiceRows);
+
     const { data: billData, error: billError } = await supabase
       .from("bills")
-      .select("id,vendor_id,description,bill_number,status,amount,bill_date,expense_account_id,vendors(name)")
+      .select(
+        "id,vendor_id,description,bill_number,status,amount,bill_date,expense_account_id,vendors(name),invoices(invoice_number,job_number)",
+      )
       .order("created_at", { ascending: false });
 
     if (billError) {
-      toast.error(billError.message);
+      toast.error(errorMessage(billError, "Could not load bills."));
       setLoading(false);
       return;
     }
@@ -155,6 +213,8 @@ function BillsPage() {
       amount: Number(b.amount) || 0,
       bill_date: b.bill_date,
       expense_account_id: b.expense_account_id,
+      invoice_number: (b.invoices as unknown as { invoice_number: string } | null)?.invoice_number ?? null,
+      job_number: (b.invoices as unknown as { job_number: string | null } | null)?.job_number ?? null,
     }));
 
     setBills(mapped);
@@ -165,6 +225,8 @@ function BillsPage() {
     setVendorId("");
     setExpenseAccountId("");
     setProjectId("");
+    setInvoiceId("");
+    setInvoiceSearch("");
     setDescription("");
     setBillNumber("");
     setAmount("");
@@ -191,6 +253,7 @@ function BillsPage() {
         vendor_id: vendorId,
         expense_account_id: expenseAccountId,
         project_id: projectId || null,
+        invoice_id: invoiceId || null,
         description: description.trim(),
         bill_number: billNumber.trim() || null,
         amount: amountNum,
@@ -207,14 +270,14 @@ function BillsPage() {
         vendor_id: vendorId,
         expense_account_id: expenseAccountId,
         project_id: projectId || null,
+        invoice_id: invoiceId || null,
         description: description.trim(),
         amount: amountNum,
       });
       setCreating(false);
       await loadData();
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : String(error);
-      toast.error(message);
+      toast.error(errorMessage(error, "Could not create the bill."));
     } finally {
       setSaving(false);
     }
@@ -241,13 +304,30 @@ function BillsPage() {
       setApproveTarget(null);
       await loadData();
     } catch (error: unknown) {
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(errorMessage(error, "Could not approve the bill."));
       setApproveTarget(null);
       await loadData();
     } finally {
       approveInFlight.current = false;
       setApproving(false);
     }
+  }
+
+  const selectedInvoice = invoices.find((i) => i.id === invoiceId) ?? null;
+  const lockedProject = selectedInvoice
+    ? projects.find((p) => p.id === selectedInvoice.project_id)
+    : undefined;
+  const projectLabel = (p: ProjectOption) =>
+    [p.job_number, p.title, p.location].filter(Boolean).join(" · ") || "Untitled project";
+
+  function chooseInvoice(inv: InvoiceOption | null) {
+    setInvoiceId(inv?.id ?? "");
+    // The database fills the project from the invoice; mirror it here so the form shows it locked.
+    if (inv?.project_id) setProjectId(inv.project_id);
+    // Clearing the invoice releases the project it had set, so nothing stays selected unnoticed.
+    else if (!inv && selectedInvoice?.project_id === projectId) setProjectId("");
+    setInvoicePickerOpen(false);
+    setInvoiceSearch("");
   }
 
   return (
@@ -268,8 +348,17 @@ function BillsPage() {
             <CardTitle>All bills</CardTitle>
             <CsvButton
               name="bills"
-              headers={["Vendor", "Description", "Bill number", "Status", "Bill date", "Amount"]}
-              rows={bills.map((b) => [b.vendor_name, b.description, b.bill_number, b.status, b.bill_date, b.amount])}
+              headers={["Vendor", "Description", "Bill number", "Status", "Bill date", "Amount", "Invoice", "Job number"]}
+              rows={bills.map((b) => [
+                b.vendor_name,
+                b.description,
+                b.bill_number,
+                b.status,
+                b.bill_date,
+                b.amount,
+                b.invoice_number,
+                b.job_number,
+              ])}
             />
           </div>
         </CardHeader>
@@ -289,6 +378,9 @@ function BillsPage() {
                     <div className="text-sm text-muted-foreground">
                       {bill.status} • Amount: {bill.amount.toFixed(2)} • {new Date(bill.bill_date).toLocaleDateString()}
                       {bill.bill_number ? ` • Ref: ${bill.bill_number}` : ""}
+                      {bill.invoice_number
+                        ? ` • Invoice: ${bill.invoice_number}${bill.job_number ? ` (${bill.job_number})` : ""}`
+                        : ""}
                     </div>
                   </div>
                   {bill.status === "draft" ? (
@@ -373,7 +465,100 @@ function BillsPage() {
             </div>
 
             <div className="space-y-2">
-              <Label>Project (optional)</Label>
+              <Label>Invoice (optional)</Label>
+              <div className="flex gap-2">
+                <Popover open={invoicePickerOpen} onOpenChange={setInvoicePickerOpen}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      role="combobox"
+                      aria-expanded={invoicePickerOpen}
+                      className="w-full min-w-0 justify-between font-normal"
+                    >
+                      <span className="truncate">
+                        {selectedInvoice
+                          ? `${selectedInvoice.invoice_number}${selectedInvoice.job_number ? ` · ${selectedInvoice.job_number}` : ""}${selectedInvoice.project_title ? ` · ${selectedInvoice.project_title}` : ""}`
+                          : "No invoice"}
+                      </span>
+                      <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
+                    <Command shouldFilter={false}>
+                      <CommandInput
+                        value={invoiceSearch}
+                        onValueChange={setInvoiceSearch}
+                        placeholder="Search invoice no., job no., project, client…"
+                      />
+                      <CommandList>
+                        <CommandEmpty>No matching invoice.</CommandEmpty>
+                        {invoices
+                          .filter((i) => matchesInvoiceSearch(i, invoiceSearch))
+                          .slice(0, 100)
+                          .map((i) => (
+                            <CommandItem
+                              key={i.id}
+                              value={i.id}
+                              onSelect={() => chooseInvoice(i)}
+                              className="items-start"
+                            >
+                              <Check
+                                className={`mr-2 mt-0.5 h-4 w-4 shrink-0 ${i.id === invoiceId ? "opacity-100" : "opacity-0"}`}
+                              />
+                              <div className="min-w-0">
+                                <div className="font-medium">
+                                  {i.invoice_number}
+                                  {i.job_number ? ` · ${i.job_number}` : ""}
+                                </div>
+                                <div className="truncate text-xs text-muted-foreground">
+                                  {[i.project_title, i.client_name].filter(Boolean).join(" · ") ||
+                                    "No project details"}
+                                </div>
+                              </div>
+                            </CommandItem>
+                          ))}
+                      </CommandList>
+                    </Command>
+                  </PopoverContent>
+                </Popover>
+                {invoiceId && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    aria-label="Clear invoice"
+                    onClick={() => chooseInvoice(null)}
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                )}
+              </div>
+              {selectedInvoice && !selectedInvoice.project_id && (
+                <p role="status" className="text-sm text-red-700">
+                  This invoice is not linked to a project, so a bill cannot be tied to it.
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <Label className="flex items-center gap-1.5">
+                Project (optional)
+                {selectedInvoice && (
+                  <Lock className="h-3.5 w-3.5 text-muted-foreground" aria-label="Locked by invoice" />
+                )}
+              </Label>
+              {selectedInvoice ? (
+                <div className="rounded-md border bg-muted/50 px-3 py-2 text-sm" data-testid="locked-project">
+                  {lockedProject
+                    ? projectLabel(lockedProject)
+                    : [selectedInvoice.job_number, selectedInvoice.project_title].filter(Boolean).join(" · ") ||
+                      "Project from the invoice"}
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Set by the invoice. Clear the invoice to choose a different project.
+                  </p>
+                </div>
+              ) : (
               <Select
                 value={projectId || NO_PROJECT}
                 onValueChange={(v) => setProjectId(v === NO_PROJECT ? "" : v)}
@@ -391,6 +576,7 @@ function BillsPage() {
                   ))}
                 </SelectContent>
               </Select>
+              )}
               {projectId &&
                 expenseAccountId &&
                 !isCostOfSalesCode(
@@ -433,7 +619,11 @@ function BillsPage() {
               />
             </div>
 
-            <Button onClick={handleCreateBill} disabled={saving} className="w-full">
+            <Button
+              onClick={handleCreateBill}
+              disabled={saving || (!!selectedInvoice && !selectedInvoice.project_id)}
+              className="w-full"
+            >
               {saving ? "Creating…" : "Create as draft"}
             </Button>
           </div>
