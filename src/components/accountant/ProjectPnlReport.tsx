@@ -19,13 +19,16 @@ import { errorMessage } from "@/lib/errorMessage";
 import {
   filterSummary,
   kes,
+  lineTotals,
   loadPnlDetail,
+  loadPnlLines,
   loadPnlSummary,
   marginText,
   statusText,
   summaryCsv,
   totalsOf,
   type PnlDetail,
+  type PnlLine,
   type PnlFilter,
   type PnlSummaryRow,
 } from "@/lib/projectPnl";
@@ -55,6 +58,8 @@ function Stat({
 
 function DetailView({ projectId, onBack }: { projectId: string; onBack: () => void }) {
   const [detail, setDetail] = useState<PnlDetail | null>(null);
+  const [lines, setLines] = useState<PnlLine[] | null>(null);
+  const [linesError, setLinesError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
 
@@ -62,6 +67,13 @@ function DetailView({ projectId, onBack }: { projectId: string; onBack: () => vo
     let cancelled = false;
     setDetail(null);
     setError(null);
+    setLines(null);
+    setLinesError(null);
+    loadPnlLines(projectId)
+      .then((l) => !cancelled && setLines(l))
+      .catch((e: unknown) => {
+        if (!cancelled) setLinesError(errorMessage(e, "Could not load quoted vs actual."));
+      });
     loadPnlDetail(projectId)
       .then((d) => !cancelled && setDetail(d))
       .catch((e: unknown) => {
@@ -80,7 +92,7 @@ function DetailView({ projectId, onBack }: { projectId: string; onBack: () => vo
     setPdfBusy(true);
     try {
       const { buildProjectPnlPdf } = await import("@/lib/projectPnlPdf");
-      const { blob } = await buildProjectPnlPdf({ detail, generated: nairobiToday() });
+      const { blob } = await buildProjectPnlPdf({ detail, lines: lines ?? [], generated: nairobiToday() });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -157,6 +169,70 @@ function DetailView({ projectId, onBack }: { projectId: string; onBack: () => vo
               <Stat label="Owed by client" value={kes(detail.receivable)} />
               <Stat label="Owed to vendors" value={kes(detail.payable)} />
               <Stat label="Cash position" value={kes(detail.cash_position)} className={tone(detail.cash_position)} />
+            </div>
+
+            <div>
+              <h3 className="mb-2 font-medium">Quoted vs actual</h3>
+              {linesError ? (
+                <p className="text-sm text-red-600" role="alert">
+                  Could not load: {linesError}
+                </p>
+              ) : lines === null ? (
+                <p className="text-sm text-muted-foreground">Loading…</p>
+              ) : (
+                <div className="overflow-x-auto rounded-lg border">
+                  <table className="w-full min-w-[560px] text-sm">
+                    <thead>
+                      <tr className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
+                        <th className="p-2 font-normal">Item</th>
+                        <th className="p-2 text-right font-normal">Quoted</th>
+                        <th className="p-2 text-right font-normal">Actual (bills)</th>
+                        <th className="p-2 text-right font-normal">Profit / Loss</th>
+                        <th className="p-2 text-right text-xs font-normal text-muted-foreground/70">Engineer&apos;s actual</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {lines.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="p-3 text-muted-foreground">
+                            No quotation lines for this project.
+                          </td>
+                        </tr>
+                      ) : (
+                        lines.map((l) => (
+                          <tr key={l.line_key} className="border-b">
+                            <td className="p-2">{l.description}</td>
+                            <td className="whitespace-nowrap p-2 text-right tabular-nums">{kes(l.quoted)}</td>
+                            <td className="whitespace-nowrap p-2 text-right tabular-nums">{kes(l.actual)}</td>
+                            <td className={`whitespace-nowrap p-2 text-right font-medium tabular-nums ${tone(l.profit)}`}>
+                              {kes(l.profit)}
+                            </td>
+                            <td className="whitespace-nowrap p-2 text-right text-xs tabular-nums text-muted-foreground">
+                              {l.engineer_actual === null ? "—" : kes(l.engineer_actual)}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                    <tfoot>
+                      {(() => {
+                        const t = lineTotals(lines);
+                        return (
+                          <tr className="border-t-2 font-semibold">
+                            <td className="p-2">Total</td>
+                            <td className="whitespace-nowrap p-2 text-right tabular-nums">{kes(t.quoted)}</td>
+                            <td className="whitespace-nowrap p-2 text-right tabular-nums">{kes(t.actual)}</td>
+                            <td className={`whitespace-nowrap p-2 text-right tabular-nums ${tone(t.profit)}`}>{kes(t.profit)}</td>
+                            <td className="whitespace-nowrap p-2 text-right text-xs font-normal tabular-nums text-muted-foreground">
+                              {t.engineer_actual === null ? "—" : kes(t.engineer_actual)}
+                            </td>
+                          </tr>
+                        );
+                      })()}
+                    </tfoot>
+                  </table>
+                </div>
+              )}
             </div>
 
             <div>

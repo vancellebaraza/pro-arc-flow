@@ -4,7 +4,7 @@
 // natural proportions. Every figure is the one the database returned.
 import type { CellHookData } from "jspdf-autotable";
 import { formatDay } from "./generalLedger";
-import { kes, marginText, statusText, type PnlDetail } from "./projectPnl";
+import { kes, lineTotals, marginText, statusText, type PnlDetail, type PnlLine } from "./projectPnl";
 
 const RED: [number, number, number] = [200, 32, 43];
 const INK: [number, number, number] = [26, 26, 26];
@@ -48,6 +48,7 @@ async function loadLogo(): Promise<{ data: string; w: number; h: number } | null
 
 export interface ProjectPnlPdfInput {
   detail: PnlDetail;
+  lines: PnlLine[];
   /** ISO date the report was generated (Nairobi). */
   generated: string;
 }
@@ -207,6 +208,42 @@ export async function buildProjectPnlPdf(
     doc.text(text, LEFT, y);
     y += 3;
   };
+
+  // Quoted vs actual
+  heading("Quoted vs actual");
+  const lt = lineTotals(input.lines);
+  autoTable(doc, {
+    ...tableBase,
+    startY: y,
+    head: [["ITEM", "QUOTED", "ACTUAL (BILLS)", "PROFIT / LOSS", "ENGINEER'S ACTUAL"]],
+    body:
+      input.lines.length === 0
+        ? [[{ content: "No quotation lines for this project.", colSpan: 5, styles: { textColor: GREY, fontStyle: "italic" } }]]
+        : input.lines.map((l) => [
+            l.description,
+            kes(l.quoted),
+            kes(l.actual),
+            { content: kes(l.profit), styles: { fontStyle: "bold", textColor: l.profit < 0 ? RED : l.profit > 0 ? GREEN : INK } },
+            { content: l.engineer_actual === null ? "—" : kes(l.engineer_actual), styles: { textColor: GREY, fontSize: 7.5 } },
+          ]),
+    foot: [[
+      "Total",
+      kes(lt.quoted),
+      kes(lt.actual),
+      { content: kes(lt.profit), styles: { textColor: lt.profit < 0 ? RED : lt.profit > 0 ? GREEN : INK } },
+      { content: lt.engineer_actual === null ? "—" : kes(lt.engineer_actual), styles: { textColor: GREY, fontSize: 7.5 } },
+    ]],
+    columnStyles: {
+      1: { halign: "right" },
+      2: { halign: "right" },
+      3: { halign: "right" },
+      4: { halign: "right" },
+    },
+    didParseCell: (h: CellHookData) => {
+      if ((h.section === "head" || h.section === "foot") && h.column.index >= 1) h.cell.styles.halign = "right";
+    },
+  } as never);
+  y = finalY() + 8;
 
   // Invoices
   heading("Invoices");

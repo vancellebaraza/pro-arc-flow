@@ -72,6 +72,17 @@ export interface PnlDetail {
   bills: PnlBill[];
 }
 
+export interface PnlLine {
+  /** Quotation item id, "labour" or "other". */
+  line_key: string;
+  description: string;
+  quoted: number;
+  engineer_actual: number | null;
+  actual: number;
+  profit: number;
+  sort_order: number;
+}
+
 type Rpc = (fn: string, args: Record<string, unknown>) => PromiseLike<{
   data: unknown;
   error: { message: string } | null;
@@ -104,6 +115,35 @@ export async function loadPnlSummary(from: string, to: string): Promise<PnlSumma
     paid_out: num(r.paid_out),
     cash_position: num(r.cash_position),
   }));
+}
+
+/** Quoted vs actual per quotation line, from the database. */
+export async function loadPnlLines(projectId: string): Promise<PnlLine[]> {
+  const { data, error } = await rpc("project_pnl_lines", { p_project_id: projectId });
+  if (error) throw new Error(errorMessage(error, "Could not load quoted vs actual."));
+  return ((data ?? []) as Record<string, unknown>[])
+    .map((r) => ({
+      line_key: String(r.line_key),
+      description: String(r.description ?? ""),
+      quoted: num(r.quoted),
+      engineer_actual: numOrNull(r.engineer_actual),
+      actual: num(r.actual),
+      profit: num(r.profit),
+      sort_order: num(r.sort_order),
+    }))
+    .sort((a, b) => a.sort_order - b.sort_order);
+}
+
+/** Totals for the quoted vs actual table. Engineer's actual is blank when no line has one. */
+export function lineTotals(lines: PnlLine[]) {
+  const sum = (f: (l: PnlLine) => number) => Math.round((lines.reduce((s, l) => s + f(l), 0) + Number.EPSILON) * 100) / 100;
+  const eng = lines.filter((l) => l.engineer_actual !== null);
+  return {
+    quoted: sum((l) => l.quoted),
+    actual: sum((l) => l.actual),
+    profit: sum((l) => l.profit),
+    engineer_actual: eng.length === 0 ? null : Math.round((eng.reduce((s, l) => s + (l.engineer_actual ?? 0), 0) + Number.EPSILON) * 100) / 100,
+  };
 }
 
 /** Full P&L for one project. */

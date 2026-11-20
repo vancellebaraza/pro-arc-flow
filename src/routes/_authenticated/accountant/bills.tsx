@@ -28,6 +28,7 @@ import { CsvButton } from "@/components/accountant/CsvButton";
 import { ConfirmDialog } from "@/components/accountant/ConfirmDialog";
 import { errorMessage } from "@/lib/errorMessage";
 import { vendorLabel } from "@/lib/pettyCash";
+import { kes } from "@/lib/projectPnl";
 import { matchesInvoiceSearch } from "@/lib/invoiceSearch";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
@@ -70,6 +71,14 @@ interface InvoiceOption {
 
 const isCostOfSalesCode = (code: string) => /^5\d{3}$/.test(code);
 const NO_PROJECT = "__none__";
+const NO_LINE = "__none__";
+const LABOUR = "__labour__";
+
+interface QuoteLine {
+  id: string;
+  description: string;
+  amount: number;
+}
 
 interface BillRecord {
   id: string;
@@ -85,6 +94,7 @@ interface BillRecord {
   job_number: string | null;
   vendor_is_petty: boolean;
   payee_name: string | null;
+  line_label: string | null;
 }
 
 function BillsPage() {
@@ -108,6 +118,12 @@ function BillsPage() {
   const [amount, setAmount] = useState("");
   const [payeeName, setPayeeName] = useState("");
   const [payeePhone, setPayeePhone] = useState("");
+  // Quotation line the bill is for: "" (none), LABOUR, or a quotation item id.
+  const [lineKey, setLineKey] = useState("");
+  const [quoteLines, setQuoteLines] = useState<QuoteLine[]>([]);
+  const [quoteLabour, setQuoteLabour] = useState(0);
+  const [hasQuote, setHasQuote] = useState(true);
+  const [linesLoading, setLinesLoading] = useState(false);
   const [invoices, setInvoices] = useState<InvoiceOption[]>([]);
   const [invoiceId, setInvoiceId] = useState("");
   const [invoicePickerOpen, setInvoicePickerOpen] = useState(false);
@@ -116,6 +132,53 @@ function BillsPage() {
   useEffect(() => {
     void loadData();
   }, []);
+
+  // The quotation lines of the chosen project. Changing the project clears the chosen line.
+  useEffect(() => {
+    setLineKey("");
+    setQuoteLines([]);
+    setQuoteLabour(0);
+    setHasQuote(true);
+    if (!projectId) return;
+    let cancelled = false;
+    setLinesLoading(true);
+    void (async () => {
+      try {
+        const { data: quotes, error: qErr } = await supabase
+          .from("quotations")
+          .select("id,status,labour,created_at")
+          .eq("project_id", projectId)
+          .neq("status", "rejected")
+          .order("created_at", { ascending: false });
+        if (qErr) throw qErr;
+        // The approved quotation, or the newest non-rejected one when none is approved.
+        const quote = (quotes ?? []).find((q) => q.status === "approved") ?? (quotes ?? [])[0];
+        if (!quote) {
+          if (!cancelled) setHasQuote(false);
+          return;
+        }
+        const { data: items, error: iErr } = await supabase
+          .from("quotation_items")
+          .select("id,description,amount,type,sort_order")
+          .eq("quotation_id", quote.id)
+          .eq("type", "item")
+          .order("sort_order");
+        if (iErr) throw iErr;
+        if (cancelled) return;
+        setQuoteLines(
+          (items ?? []).map((i) => ({ id: i.id, description: i.description, amount: Number(i.amount) || 0 })),
+        );
+        setQuoteLabour(Number(quote.labour) || 0);
+      } catch (error: unknown) {
+        if (!cancelled) toast.error(errorMessage(error, "Could not load the quotation lines."));
+      } finally {
+        if (!cancelled) setLinesLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
 
   async function loadData() {
     setLoading(true);
@@ -202,7 +265,7 @@ function BillsPage() {
     const { data: billData, error: billError } = await supabase
       .from("bills")
       .select(
-        "id,vendor_id,description,bill_number,status,amount,bill_date,expense_account_id,payee_name,vendors(name,is_petty_cash),invoices(invoice_number,job_number)",
+        "id,vendor_id,description,bill_number,status,amount,bill_date,expense_account_id,payee_name,is_quoted_labour,quotation_items(description),vendors(name,is_petty_cash),invoices(invoice_number,job_number)",
       )
       .order("created_at", { ascending: false });
 
@@ -218,6 +281,9 @@ function BillsPage() {
       vendor_name: (b.vendors as unknown as { name: string } | null)?.name ?? "Unknown vendor",
       vendor_is_petty: !!(b.vendors as unknown as { is_petty_cash: boolean } | null)?.is_petty_cash,
       payee_name: (b.payee_name as string | null) ?? null,
+      line_label: b.is_quoted_labour
+        ? "Labour"
+        : ((b.quotation_items as unknown as { description: string } | null)?.description ?? null),
       description: b.description,
       bill_number: b.bill_number,
       status: b.status,
@@ -271,6 +337,8 @@ function BillsPage() {
         expense_account_id: expenseAccountId,
         project_id: projectId || null,
         invoice_id: invoiceId || null,
+        quotation_item_id: lineKey && lineKey !== LABOUR ? lineKey : null,
+        is_quoted_labour: lineKey === LABOUR,
         payee_name: isPettyVendor ? payeeName.trim() : null,
         payee_phone: isPettyVendor ? payeePhone.trim() || null : null,
         description: description.trim(),
@@ -290,6 +358,8 @@ function BillsPage() {
         expense_account_id: expenseAccountId,
         project_id: projectId || null,
         invoice_id: invoiceId || null,
+        quotation_item_id: lineKey && lineKey !== LABOUR ? lineKey : null,
+        is_quoted_labour: lineKey === LABOUR,
         payee_name: isPettyVendor ? payeeName.trim() : null,
         description: description.trim(),
         amount: amountNum,
@@ -399,6 +469,7 @@ function BillsPage() {
                     <div className="text-sm text-muted-foreground">
                       {bill.status} • Amount: {bill.amount.toFixed(2)} • {new Date(bill.bill_date).toLocaleDateString()}
                       {bill.bill_number ? ` • Ref: ${bill.bill_number}` : ""}
+                      {bill.line_label ? ` • Line: ${bill.line_label}` : ""}
                       {bill.invoice_number
                         ? ` • Invoice: ${bill.invoice_number}${bill.job_number ? ` (${bill.job_number})` : ""}`
                         : ""}
@@ -641,6 +712,37 @@ function BillsPage() {
                   </p>
                 )}
             </div>
+
+            {projectId && (
+              <div className="space-y-2" data-testid="quote-line">
+                <Label>Quotation line (optional)</Label>
+                <Select
+                  value={lineKey || NO_LINE}
+                  onValueChange={(v) => setLineKey(v === NO_LINE ? "" : v)}
+                  disabled={linesLoading}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder={linesLoading ? "Loading…" : "No quotation line"} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NO_LINE}>No quotation line</SelectItem>
+                    {quoteLines.map((l) => (
+                      <SelectItem key={l.id} value={l.id}>
+                        {l.description} — quoted KES {kes(l.amount)}
+                      </SelectItem>
+                    ))}
+                    {hasQuote && (
+                      <SelectItem value={LABOUR}>
+                        Labour{quoteLabour > 0 ? ` — quoted KES ${kes(quoteLabour)}` : ""}
+                      </SelectItem>
+                    )}
+                  </SelectContent>
+                </Select>
+                {!linesLoading && !hasQuote && (
+                  <p className="text-xs text-muted-foreground">This project has no quotation to tie the bill to.</p>
+                )}
+              </div>
+            )}
 
             <div className="space-y-2">
               <Label htmlFor="description">Description</Label>
