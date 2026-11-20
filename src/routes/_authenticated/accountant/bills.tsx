@@ -28,7 +28,7 @@ import { CsvButton } from "@/components/accountant/CsvButton";
 import { ConfirmDialog } from "@/components/accountant/ConfirmDialog";
 import { errorMessage } from "@/lib/errorMessage";
 import { vendorLabel } from "@/lib/pettyCash";
-import { kes } from "@/lib/projectPnl";
+import { kes, loadPnlLines, loadQuoteSections } from "@/lib/projectPnl";
 import { matchesInvoiceSearch } from "@/lib/invoiceSearch";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
@@ -133,7 +133,7 @@ function BillsPage() {
     void loadData();
   }, []);
 
-  // The quotation lines of the chosen project. Changing the project clears the chosen line.
+  // The quotation sections of the chosen project. Changing the project clears the chosen section.
   useEffect(() => {
     setLineKey("");
     setQuoteLines([]);
@@ -144,33 +144,15 @@ function BillsPage() {
     setLinesLoading(true);
     void (async () => {
       try {
-        const { data: quotes, error: qErr } = await supabase
-          .from("quotations")
-          .select("id,status,labour,created_at")
-          .eq("project_id", projectId)
-          .neq("status", "rejected")
-          .order("created_at", { ascending: false });
-        if (qErr) throw qErr;
-        // The approved quotation, or the newest non-rejected one when none is approved.
-        const quote = (quotes ?? []).find((q) => q.status === "approved") ?? (quotes ?? [])[0];
-        if (!quote) {
-          if (!cancelled) setHasQuote(false);
-          return;
-        }
-        const { data: items, error: iErr } = await supabase
-          .from("quotation_items")
-          .select("id,description,amount,type,sort_order")
-          .eq("quotation_id", quote.id)
-          .eq("type", "item")
-          .order("sort_order");
-        if (iErr) throw iErr;
+        // Sections come from the database; the labour quote is the Labour row of the P&L lines.
+        const [sections, pnlLines] = await Promise.all([loadQuoteSections(projectId), loadPnlLines(projectId)]);
         if (cancelled) return;
-        setQuoteLines(
-          (items ?? []).map((i) => ({ id: i.id, description: i.description, amount: Number(i.amount) || 0 })),
-        );
-        setQuoteLabour(Number(quote.labour) || 0);
+        const labour = pnlLines.find((l) => l.line_key === "labour")?.quoted ?? 0;
+        setQuoteLines(sections.map((x) => ({ id: x.section_id, description: x.title, amount: x.quoted })));
+        setQuoteLabour(labour);
+        setHasQuote(sections.length > 0 || labour > 0);
       } catch (error: unknown) {
-        if (!cancelled) toast.error(errorMessage(error, "Could not load the quotation lines."));
+        if (!cancelled) toast.error(errorMessage(error, "Could not load the quotation sections."));
       } finally {
         if (!cancelled) setLinesLoading(false);
       }
@@ -469,7 +451,7 @@ function BillsPage() {
                     <div className="text-sm text-muted-foreground">
                       {bill.status} • Amount: {bill.amount.toFixed(2)} • {new Date(bill.bill_date).toLocaleDateString()}
                       {bill.bill_number ? ` • Ref: ${bill.bill_number}` : ""}
-                      {bill.line_label ? ` • Line: ${bill.line_label}` : ""}
+                      {bill.line_label ? ` • Section: ${bill.line_label}` : ""}
                       {bill.invoice_number
                         ? ` • Invoice: ${bill.invoice_number}${bill.job_number ? ` (${bill.job_number})` : ""}`
                         : ""}
@@ -715,17 +697,17 @@ function BillsPage() {
 
             {projectId && (
               <div className="space-y-2" data-testid="quote-line">
-                <Label>Quotation line (optional)</Label>
+                <Label>Quotation section (optional)</Label>
                 <Select
                   value={lineKey || NO_LINE}
                   onValueChange={(v) => setLineKey(v === NO_LINE ? "" : v)}
                   disabled={linesLoading}
                 >
                   <SelectTrigger>
-                    <SelectValue placeholder={linesLoading ? "Loading…" : "No quotation line"} />
+                    <SelectValue placeholder={linesLoading ? "Loading…" : "No quotation section"} />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value={NO_LINE}>No quotation line</SelectItem>
+                    <SelectItem value={NO_LINE}>No quotation section</SelectItem>
                     {quoteLines.map((l) => (
                       <SelectItem key={l.id} value={l.id}>
                         {l.description} — quoted KES {kes(l.amount)}

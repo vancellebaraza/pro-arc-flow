@@ -212,26 +212,30 @@ export async function buildProjectPnlPdf(
   // Quoted vs actual
   heading("Quoted vs actual");
   const lt = lineTotals(input.lines);
+  // Engineer's actual is only worth a column when at least one section has a value.
+  const showEng = input.lines.some((l) => l.engineer_actual !== null);
+  const engCell = (v: number | null, bold = false) =>
+    showEng ? [{ content: v === null ? "—" : kes(v), styles: { textColor: GREY, fontSize: 7.5, ...(bold ? { fontStyle: "bold" } : {}) } }] : [];
   autoTable(doc, {
     ...tableBase,
     startY: y,
-    head: [["ITEM", "QUOTED", "ACTUAL (BILLS)", "PROFIT / LOSS", "ENGINEER'S ACTUAL"]],
+    head: [["SECTION", "QUOTED", "ACTUAL (BILLS)", "PROFIT / LOSS", ...(showEng ? ["ENGINEER'S ACTUAL"] : [])]],
     body:
       input.lines.length === 0
-        ? [[{ content: "No quotation lines for this project.", colSpan: 5, styles: { textColor: GREY, fontStyle: "italic" } }]]
+        ? [[{ content: "No quotation sections for this project.", colSpan: showEng ? 5 : 4, styles: { textColor: GREY, fontStyle: "italic" } }]]
         : input.lines.map((l) => [
             l.description,
             kes(l.quoted),
             kes(l.actual),
             { content: kes(l.profit), styles: { fontStyle: "bold", textColor: l.profit < 0 ? RED : l.profit > 0 ? GREEN : INK } },
-            { content: l.engineer_actual === null ? "—" : kes(l.engineer_actual), styles: { textColor: GREY, fontSize: 7.5 } },
+            ...engCell(l.engineer_actual),
           ]),
     foot: [[
       "Total",
       kes(lt.quoted),
       kes(lt.actual),
       { content: kes(lt.profit), styles: { textColor: lt.profit < 0 ? RED : lt.profit > 0 ? GREEN : INK } },
-      { content: lt.engineer_actual === null ? "—" : kes(lt.engineer_actual), styles: { textColor: GREY, fontSize: 7.5 } },
+      ...engCell(lt.engineer_actual, true),
     ]],
     columnStyles: {
       1: { halign: "right" },

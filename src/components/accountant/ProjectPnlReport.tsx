@@ -108,6 +108,8 @@ function DetailView({ projectId, onBack }: { projectId: string; onBack: () => vo
     }
   }
 
+  // Engineer's actual is only worth a column when at least one section has a value.
+  const showEng = (lines ?? []).some((l) => l.engineer_actual !== null);
   const inv = useMemo(() => (detail?.invoices ?? []).filter((i) => i.status !== "void"), [detail]);
   const bills = useMemo(() => (detail?.bills ?? []).filter((b) => b.status !== "void"), [detail]);
   const sum = <T,>(rows: T[], f: (r: T) => number) => r2(rows.reduce((s, r) => s + f(r), 0));
@@ -184,18 +186,20 @@ function DetailView({ projectId, onBack }: { projectId: string; onBack: () => vo
                   <table className="w-full min-w-[560px] text-sm">
                     <thead>
                       <tr className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
-                        <th className="p-2 font-normal">Item</th>
+                        <th className="p-2 font-normal">Section</th>
                         <th className="p-2 text-right font-normal">Quoted</th>
                         <th className="p-2 text-right font-normal">Actual (bills)</th>
                         <th className="p-2 text-right font-normal">Profit / Loss</th>
-                        <th className="p-2 text-right text-xs font-normal text-muted-foreground/70">Engineer&apos;s actual</th>
+                        {showEng && (
+                          <th className="p-2 text-right text-xs font-normal text-muted-foreground/70">Engineer&apos;s actual</th>
+                        )}
                       </tr>
                     </thead>
                     <tbody>
                       {lines.length === 0 ? (
                         <tr>
-                          <td colSpan={5} className="p-3 text-muted-foreground">
-                            No quotation lines for this project.
+                          <td colSpan={showEng ? 5 : 4} className="p-3 text-muted-foreground">
+                            No quotation sections for this project.
                           </td>
                         </tr>
                       ) : (
@@ -207,9 +211,11 @@ function DetailView({ projectId, onBack }: { projectId: string; onBack: () => vo
                             <td className={`whitespace-nowrap p-2 text-right font-medium tabular-nums ${tone(l.profit)}`}>
                               {kes(l.profit)}
                             </td>
-                            <td className="whitespace-nowrap p-2 text-right text-xs tabular-nums text-muted-foreground">
-                              {l.engineer_actual === null ? "—" : kes(l.engineer_actual)}
-                            </td>
+                            {showEng && (
+                              <td className="whitespace-nowrap p-2 text-right text-xs tabular-nums text-muted-foreground">
+                                {l.engineer_actual === null ? "—" : kes(l.engineer_actual)}
+                              </td>
+                            )}
                           </tr>
                         ))
                       )}
@@ -223,9 +229,11 @@ function DetailView({ projectId, onBack }: { projectId: string; onBack: () => vo
                             <td className="whitespace-nowrap p-2 text-right tabular-nums">{kes(t.quoted)}</td>
                             <td className="whitespace-nowrap p-2 text-right tabular-nums">{kes(t.actual)}</td>
                             <td className={`whitespace-nowrap p-2 text-right tabular-nums ${tone(t.profit)}`}>{kes(t.profit)}</td>
-                            <td className="whitespace-nowrap p-2 text-right text-xs font-normal tabular-nums text-muted-foreground">
-                              {t.engineer_actual === null ? "—" : kes(t.engineer_actual)}
-                            </td>
+                            {showEng && (
+                              <td className="whitespace-nowrap p-2 text-right text-xs font-normal tabular-nums text-muted-foreground">
+                                {t.engineer_actual === null ? "—" : kes(t.engineer_actual)}
+                              </td>
+                            )}
                           </tr>
                         );
                       })()}

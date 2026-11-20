@@ -117,7 +117,28 @@ export async function loadPnlSummary(from: string, to: string): Promise<PnlSumma
   }));
 }
 
-/** Quoted vs actual per quotation line, from the database. */
+export interface QuoteSection {
+  section_id: string;
+  title: string;
+  quoted: number;
+  sort_order: number;
+}
+
+/** A project's quotation sections (a heading with its lines, or a standalone line), from the database. */
+export async function loadQuoteSections(projectId: string): Promise<QuoteSection[]> {
+  const { data, error } = await rpc("project_quote_sections", { p_project_id: projectId });
+  if (error) throw new Error(errorMessage(error, "Could not load the quotation sections."));
+  return ((data ?? []) as Record<string, unknown>[])
+    .map((r) => ({
+      section_id: String(r.section_id),
+      title: String(r.title ?? ""),
+      quoted: num(r.quoted),
+      sort_order: num(r.sort_order),
+    }))
+    .sort((a, b) => a.sort_order - b.sort_order);
+}
+
+/** Quoted vs actual per quotation section, from the database. */
 export async function loadPnlLines(projectId: string): Promise<PnlLine[]> {
   const { data, error } = await rpc("project_pnl_lines", { p_project_id: projectId });
   if (error) throw new Error(errorMessage(error, "Could not load quoted vs actual."));
