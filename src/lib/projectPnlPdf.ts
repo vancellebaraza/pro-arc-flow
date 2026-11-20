@@ -23,7 +23,7 @@ const LOGO_URL = "/pdf-header-logo.jpeg";
 
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
-async function loadLogo(): Promise<{ data: string; w: number; h: number } | null> {
+export async function loadLogo(): Promise<{ data: string; w: number; h: number } | null> {
   try {
     const res = await fetch(LOGO_URL);
     if (!res.ok) return null;

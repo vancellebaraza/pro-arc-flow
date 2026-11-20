@@ -19,6 +19,7 @@ import { loadAging as loadAgingData, loadLedgerLines, type AgingRow } from "@/li
 import { ReportDateBar } from "@/components/accountant/ReportDateBar";
 import { ProjectProfitReport } from "@/components/accountant/ProjectProfitReport";
 import { ProjectPnlReport } from "@/components/accountant/ProjectPnlReport";
+import { ClientStatementDialog } from "@/components/accountant/ClientStatementDialog";
 import { PlDetailControls, PlSection } from "@/components/accountant/ProfitLossDetail";
 import { formatDay, nairobiToday, periodLabel } from "@/lib/generalLedger";
 import { buildTrialBalance } from "@/lib/trialBalance";
@@ -906,7 +907,11 @@ function ReportsPage() {
           </TabsContent>
         </Tabs>
       )}
-      <PartyDialog party={party} onClose={() => setParty(null)} />
+      <ClientStatementDialog
+        client={party?.kind === "client" ? { id: party.id, name: party.name } : null}
+        onClose={() => setParty(null)}
+      />
+      <PartyDialog party={party?.kind === "vendor" ? party : null} onClose={() => setParty(null)} />
     </div>
   );
 }
