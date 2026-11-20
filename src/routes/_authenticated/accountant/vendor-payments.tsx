@@ -26,6 +26,7 @@ import { CsvButton } from "@/components/accountant/CsvButton";
 import { ConfirmDialog } from "@/components/accountant/ConfirmDialog";
 import { errorMessage } from "@/lib/errorMessage";
 import { vendorLabel } from "@/lib/pettyCash";
+import { formatDay, nairobiToday } from "@/lib/generalLedger";
 
 export const Route = createFileRoute("/_authenticated/accountant/vendor-payments")({
   component: VendorPaymentsPage,
@@ -69,6 +70,8 @@ function VendorPaymentsPage() {
   const [method, setMethod] = useState("");
   const [reference, setReference] = useState("");
   const [payeeName, setPayeeName] = useState("");
+  // YYYY-MM-DD, a Nairobi calendar date. Saved as vendor_payments.paid_date, which dates the ledger entry.
+  const [paymentDate, setPaymentDate] = useState(() => nairobiToday());
   const [saving, setSaving] = useState(false);
   const [confirmingPay, setConfirmingPay] = useState(false);
   // Synchronous lock against double submit (state updates are async).
@@ -131,6 +134,7 @@ function VendorPaymentsPage() {
     const { data: paymentData, error: payError } = await supabase
       .from("vendor_payments")
       .select("id,amount,method,paid_date,reference,payee_name,vendors(name,is_petty_cash)")
+      .order("paid_date", { ascending: false })
       .order("created_at", { ascending: false })
       .limit(20);
 
@@ -159,6 +163,7 @@ function VendorPaymentsPage() {
     setAmount((bill.amount - bill.paid_so_far).toFixed(2));
     setMethod("");
     setReference("");
+    setPaymentDate(nairobiToday());
     setPayeeName(bill.is_petty ? (bill.payee_name ?? "") : "");
     // Petty cash bills default to 1010 Petty Cash; everything else to the bank. Still changeable.
     const defaultCode = bill.is_petty ? "1010" : "1000";
@@ -166,8 +171,29 @@ function VendorPaymentsPage() {
     setSourceAccountId(preferred?.id ?? sourceAccounts[0]?.id ?? "");
   }
 
+  // Date checks shared by the review step and the save, so a bad date never reaches the database.
+  function dateProblem(): string | null {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(paymentDate)) return "Enter the payment date.";
+    if (paymentDate > nairobiToday()) return "The payment date cannot be in the future.";
+    return null;
+  }
+
+  function reviewPayment() {
+    const problem = dateProblem();
+    if (problem) {
+      toast.error(problem);
+      return;
+    }
+    setConfirmingPay(true);
+  }
+
   async function handleRecordPayment() {
     if (!recording || payInFlight.current) return;
+    const problem = dateProblem();
+    if (problem) {
+      toast.error(problem);
+      return;
+    }
     const amt = Number(amount);
     if (Number.isNaN(amt) || amt <= 0) {
       toast.error("Enter a valid amount.");
@@ -196,6 +222,7 @@ function VendorPaymentsPage() {
           method: method.trim() || null,
           reference: reference.trim() || null,
           payment_account_id: sourceAccountId,
+          paid_date: paymentDate,
           payee_name: recording.is_petty ? payeeName.trim() || null : null,
           created_by: userData.user?.id ?? null,
         })
@@ -224,6 +251,7 @@ function VendorPaymentsPage() {
       void logAudit("vendor_payments", paymentData.id, "insert", null, {
         bill_id: recording.id,
         amount: amt,
+        paid_date: paymentDate,
         method: method.trim() || null,
       });
       setRecording(null);
@@ -297,7 +325,7 @@ function VendorPaymentsPage() {
             <CardTitle>Recent vendor payments</CardTitle>
             <CsvButton
               name="vendor-payments"
-              headers={["Paid", "Vendor", "Amount", "Method", "Reference"]}
+              headers={["Payment date", "Vendor", "Amount", "Method", "Reference"]}
               rows={payments.map((p) => [
                 p.paid_date,
                 p.vendor_name ? vendorLabel(p.vendor_name, p.is_petty, p.payee_name) : "",
@@ -314,12 +342,14 @@ function VendorPaymentsPage() {
           ) : (
             <div className="space-y-2">
               {payments.map((p) => (
-                <div key={p.id} className="flex items-center justify-between rounded-lg border p-4 text-sm">
+                <div key={p.id} className="flex items-center gap-4 rounded-lg border p-4 text-sm">
+                  <span className="w-28 shrink-0 font-medium" title="Payment date">
+                    {formatDay(p.paid_date)}
+                  </span>
                   <span>
                     {p.vendor_name ? `${vendorLabel(p.vendor_name, p.is_petty, p.payee_name)} • ` : ""}
                     {p.amount.toFixed(2)} {p.method ? `via ${p.method}` : ""} {p.reference ? `• ${p.reference}` : ""}
                   </span>
-                  <span className="text-muted-foreground">{new Date(p.paid_date).toLocaleDateString()}</span>
                 </div>
               ))}
             </div>
@@ -350,6 +380,20 @@ function VendorPaymentsPage() {
               <Input type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} />
             </div>
             <div className="space-y-2">
+              <Label htmlFor="vp-date">Payment date</Label>
+              <Input
+                id="vp-date"
+                type="date"
+                required
+                max={nairobiToday()}
+                value={paymentDate}
+                onChange={(e) => setPaymentDate(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                The day the money was paid. This is the date the ledger entry is posted on.
+              </p>
+            </div>
+            <div className="space-y-2">
               <Label>Pay from</Label>
               <Select value={sourceAccountId} onValueChange={setSourceAccountId}>
                 <SelectTrigger>
@@ -372,7 +416,7 @@ function VendorPaymentsPage() {
               <Label>Reference (optional)</Label>
               <Input value={reference} onChange={(e) => setReference(e.target.value)} />
             </div>
-            <Button onClick={() => setConfirmingPay(true)} disabled={saving || !sourceAccountId} className="w-full">
+            <Button onClick={reviewPayment} disabled={saving || !sourceAccountId} className="w-full">
               {saving ? "Recording…" : "Record payment"}
             </Button>
           </div>
@@ -382,7 +426,7 @@ function VendorPaymentsPage() {
       <ConfirmDialog
         open={confirmingPay}
         title="Post this vendor payment to the ledger?"
-        description={`${Number(amount || 0).toFixed(2)} against ${recording?.bill_number ?? recording?.description ?? "this bill"}. This posts to the general ledger immediately.`}
+        description={`${Number(amount || 0).toFixed(2)} against ${recording?.bill_number ?? recording?.description ?? "this bill"}, dated ${formatDay(paymentDate)}. This posts to the general ledger on that date.`}
         confirmLabel="Record payment"
         busy={saving}
         onConfirm={() => {
