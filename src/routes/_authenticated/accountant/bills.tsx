@@ -27,6 +27,7 @@ import { getUserCached } from "@/lib/auth-cache";
 import { CsvButton } from "@/components/accountant/CsvButton";
 import { ConfirmDialog } from "@/components/accountant/ConfirmDialog";
 import { errorMessage } from "@/lib/errorMessage";
+import { vendorLabel } from "@/lib/pettyCash";
 import { matchesInvoiceSearch } from "@/lib/invoiceSearch";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
@@ -39,6 +40,7 @@ export const Route = createFileRoute("/_authenticated/accountant/bills")({
 interface VendorOption {
   id: string;
   name: string;
+  is_petty_cash: boolean;
 }
 
 interface AccountOption {
@@ -81,6 +83,8 @@ interface BillRecord {
   expense_account_id: string;
   invoice_number: string | null;
   job_number: string | null;
+  vendor_is_petty: boolean;
+  payee_name: string | null;
 }
 
 function BillsPage() {
@@ -102,6 +106,8 @@ function BillsPage() {
   const [description, setDescription] = useState("");
   const [billNumber, setBillNumber] = useState("");
   const [amount, setAmount] = useState("");
+  const [payeeName, setPayeeName] = useState("");
+  const [payeePhone, setPayeePhone] = useState("");
   const [invoices, setInvoices] = useState<InvoiceOption[]>([]);
   const [invoiceId, setInvoiceId] = useState("");
   const [invoicePickerOpen, setInvoicePickerOpen] = useState(false);
@@ -116,13 +122,16 @@ function BillsPage() {
 
     const { data: vendorData, error: vendorError } = await supabase
       .from("vendors")
-      .select("id,name")
+      .select("id,name,is_petty_cash")
       .order("name");
 
     if (vendorError) {
-      toast.error(vendorError.message);
+      toast.error(errorMessage(vendorError, "Could not load vendors."));
     } else {
-      setVendors(vendorData ?? []);
+      // Petty Cash goes first, then everyone else by name.
+      const rows = ((vendorData ?? []) as VendorOption[]).map((v) => ({ ...v, is_petty_cash: !!v.is_petty_cash }));
+      rows.sort((a, b) => Number(b.is_petty_cash) - Number(a.is_petty_cash));
+      setVendors(rows);
     }
 
     const { data: accountData, error: accountError } = await supabase
@@ -193,7 +202,7 @@ function BillsPage() {
     const { data: billData, error: billError } = await supabase
       .from("bills")
       .select(
-        "id,vendor_id,description,bill_number,status,amount,bill_date,expense_account_id,vendors(name),invoices(invoice_number,job_number)",
+        "id,vendor_id,description,bill_number,status,amount,bill_date,expense_account_id,payee_name,vendors(name,is_petty_cash),invoices(invoice_number,job_number)",
       )
       .order("created_at", { ascending: false });
 
@@ -207,6 +216,8 @@ function BillsPage() {
       id: b.id,
       vendor_id: b.vendor_id,
       vendor_name: (b.vendors as unknown as { name: string } | null)?.name ?? "Unknown vendor",
+      vendor_is_petty: !!(b.vendors as unknown as { is_petty_cash: boolean } | null)?.is_petty_cash,
+      payee_name: (b.payee_name as string | null) ?? null,
       description: b.description,
       bill_number: b.bill_number,
       status: b.status,
@@ -225,6 +236,8 @@ function BillsPage() {
     setVendorId("");
     setExpenseAccountId("");
     setProjectId("");
+    setPayeeName("");
+    setPayeePhone("");
     setInvoiceId("");
     setInvoiceSearch("");
     setDescription("");
@@ -236,6 +249,10 @@ function BillsPage() {
   async function handleCreateBill() {
     if (!vendorId || !expenseAccountId || !description.trim() || !amount) {
       toast.error("Vendor, expense account, description, and amount are all required.");
+      return;
+    }
+    if (isPettyVendor && !payeeName.trim()) {
+      toast.error("Petty cash bill: enter the name of the person being paid.");
       return;
     }
 
@@ -254,6 +271,8 @@ function BillsPage() {
         expense_account_id: expenseAccountId,
         project_id: projectId || null,
         invoice_id: invoiceId || null,
+        payee_name: isPettyVendor ? payeeName.trim() : null,
+        payee_phone: isPettyVendor ? payeePhone.trim() || null : null,
         description: description.trim(),
         bill_number: billNumber.trim() || null,
         amount: amountNum,
@@ -271,6 +290,7 @@ function BillsPage() {
         expense_account_id: expenseAccountId,
         project_id: projectId || null,
         invoice_id: invoiceId || null,
+        payee_name: isPettyVendor ? payeeName.trim() : null,
         description: description.trim(),
         amount: amountNum,
       });
@@ -313,6 +333,7 @@ function BillsPage() {
     }
   }
 
+  const isPettyVendor = vendors.find((v) => v.id === vendorId)?.is_petty_cash === true;
   const selectedInvoice = invoices.find((i) => i.id === invoiceId) ?? null;
   const lockedProject = selectedInvoice
     ? projects.find((p) => p.id === selectedInvoice.project_id)
@@ -350,7 +371,7 @@ function BillsPage() {
               name="bills"
               headers={["Vendor", "Description", "Bill number", "Status", "Bill date", "Amount", "Invoice", "Job number"]}
               rows={bills.map((b) => [
-                b.vendor_name,
+                vendorLabel(b.vendor_name, b.vendor_is_petty, b.payee_name),
                 b.description,
                 b.bill_number,
                 b.status,
@@ -373,7 +394,7 @@ function BillsPage() {
                 <div key={bill.id} className="flex items-center justify-between rounded-lg border p-4">
                   <div>
                     <div className="font-medium">
-                      {bill.vendor_name} — {bill.description}
+                      {vendorLabel(bill.vendor_name, bill.vendor_is_petty, bill.payee_name)} — {bill.description}
                     </div>
                     <div className="text-sm text-muted-foreground">
                       {bill.status} • Amount: {bill.amount.toFixed(2)} • {new Date(bill.bill_date).toLocaleDateString()}
@@ -400,7 +421,7 @@ function BillsPage() {
       <ConfirmDialog
         open={approveTarget !== null}
         title="Approve bill and post to the ledger?"
-        description={`${approveTarget?.vendor_name ?? ""} - ${approveTarget?.description ?? ""} for ${Number(approveTarget?.amount ?? 0).toFixed(2)} will be posted to the general ledger (expense and Accounts Payable).`}
+        description={`${approveTarget ? vendorLabel(approveTarget.vendor_name, approveTarget.vendor_is_petty, approveTarget.payee_name) : ""} - ${approveTarget?.description ?? ""} for ${Number(approveTarget?.amount ?? 0).toFixed(2)} will be posted to the general ledger (expense and Accounts Payable).`}
         confirmLabel="Approve and post"
         busy={approving}
         onConfirm={() => void handleApproveBill()}
@@ -427,11 +448,40 @@ function BillsPage() {
                   {vendors.map((v) => (
                     <SelectItem key={v.id} value={v.id}>
                       {v.name}
+                      {v.is_petty_cash && (
+                        <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium uppercase text-amber-800">
+                          Petty cash
+                        </span>
+                      )}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
+
+            {isPettyVendor && (
+              <div className="grid gap-4 sm:grid-cols-2" data-testid="petty-payee">
+                <div className="space-y-2">
+                  <Label htmlFor="payeeName">Paid to (name)</Label>
+                  <Input
+                    id="payeeName"
+                    value={payeeName}
+                    onChange={(e) => setPayeeName(e.target.value)}
+                    placeholder="Person being paid"
+                    required
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="payeePhone">Phone (optional)</Label>
+                  <Input
+                    id="payeePhone"
+                    type="tel"
+                    value={payeePhone}
+                    onChange={(e) => setPayeePhone(e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
 
             <div className="space-y-2">
               <Label>Expense account</Label>

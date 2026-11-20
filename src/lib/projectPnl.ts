@@ -3,6 +3,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import { errorMessage } from "@/lib/errorMessage";
 import { type CsvCell, toCsv } from "@/lib/csv";
+import { vendorLabel } from "@/lib/pettyCash";
 
 export interface PnlSummaryRow {
   project_id: string;
@@ -31,6 +32,10 @@ export interface PnlInvoice {
 }
 
 export interface PnlBill {
+  id: string;
+  /** Petty cash bills only: who was paid. Read from bills.payee_name, not from the RPC. */
+  payee_name: string | null;
+  vendor_is_petty: boolean;
   bill_number: string | null;
   bill_date: string;
   description: string | null;
@@ -108,6 +113,22 @@ export async function loadPnlDetail(projectId: string): Promise<PnlDetail> {
   const d = (data ?? null) as Record<string, unknown> | null;
   if (!d || !d.project) throw new Error("Project not found.");
   const p = d.project as Record<string, unknown>;
+  const rawBills = (d.bills ?? []) as Record<string, unknown>[];
+  // The RPC gives the vendor name only. Petty cash payee names are matched on bill id here.
+  const extra = new Map<string, { payee: string | null; petty: boolean }>();
+  const ids = rawBills.map((b) => String(b.id)).filter(Boolean);
+  if (ids.length > 0) {
+    const { data: rows } = await supabase
+      .from("bills")
+      .select("id,payee_name,vendors(is_petty_cash)")
+      .in("id", ids);
+    for (const r of rows ?? []) {
+      extra.set(r.id, {
+        payee: (r.payee_name as string | null) ?? null,
+        petty: !!(r.vendors as unknown as { is_petty_cash: boolean } | null)?.is_petty_cash,
+      });
+    }
+  }
   return {
     project: {
       id: String(p.id),
@@ -138,11 +159,14 @@ export async function loadPnlDetail(projectId: string): Promise<PnlDetail> {
       total: num(i.total),
       received: num(i.received),
     })),
-    bills: ((d.bills ?? []) as Record<string, unknown>[]).map((b) => ({
+    bills: rawBills.map((b) => ({
+      id: String(b.id),
+      payee_name: extra.get(String(b.id))?.payee ?? null,
+      vendor_is_petty: extra.get(String(b.id))?.petty ?? false,
       bill_number: (b.bill_number as string | null) ?? null,
       bill_date: String(b.bill_date ?? ""),
       description: (b.description as string | null) ?? null,
-      vendor: (b.vendor as string | null) ?? null,
+      vendor: vendorLabel((b.vendor as string | null) ?? null, extra.get(String(b.id))?.petty, extra.get(String(b.id))?.payee),
       expense_account: (b.expense_account as string | null) ?? null,
       status: String(b.status ?? ""),
       amount: num(b.amount),

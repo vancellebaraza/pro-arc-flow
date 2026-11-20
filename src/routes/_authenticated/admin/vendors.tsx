@@ -33,6 +33,7 @@ interface Vendor {
   services_offered: string | null;
   payment_history: string | null;
   cost: number | null;
+  is_petty_cash?: boolean;
   document: string;
 }
 
@@ -334,7 +335,17 @@ if (uploadError) throw uploadError;
               <TableBody>
                 {vendors.map((vendor) => (
                   <TableRow key={vendor.id}>
-                    <TableCell>{vendor.name}</TableCell>
+                    <TableCell>
+                      {vendor.name}
+                      {vendor.is_petty_cash && (
+                        <span
+                          className="ml-2 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-medium uppercase text-slate-700"
+                          title="System vendor. It cannot be deleted."
+                        >
+                          System
+                        </span>
+                      )}
+                    </TableCell>
                     <TableCell>{vendor.cost != null ? vendor.cost.toFixed(2) : "—"}</TableCell>
                     <TableCell>{vendor.contact_person ?? "—"}</TableCell>
                     <TableCell>{vendor.phone}</TableCell>
