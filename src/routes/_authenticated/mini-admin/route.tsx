@@ -11,7 +11,6 @@ import {
   Building2,
   BarChart3,
   Eye,
-  FolderKanban,
 } from "lucide-react";
 
 export const Route = createFileRoute("/_authenticated/mini-admin")({
@@ -61,11 +60,6 @@ function MiniAdminLayout() {
       to: "/mini-admin/Admin/ProjectViewers",
       label: "Project Viewers",
       icon: Eye,
-    },
-    {
-      to: "/mini-admin/Admin/project-accounts",
-      label: "Project Accounts",
-      icon: FolderKanban,
     },
     {
       to: "/mini-admin/Admin/analysis",

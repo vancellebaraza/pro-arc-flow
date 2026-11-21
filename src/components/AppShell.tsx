@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { AppRole } from "@/lib/auth";
 import { useMyRoles } from "@/lib/auth";
+import { NotificationBell, useNotifications } from "@/components/NotificationBell";
 
 export type ShellLink = {
   to: string;
@@ -85,6 +86,8 @@ export function AppShell({
 }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { primaryRole, loading, user } = useMyRoles();
+  // One realtime channel for the whole shell; both bells (mobile and desktop bar) read from it.
+  const notifications = useNotifications(user?.id);
 
   const [pref, setPref] = useState<SidebarPref>(null);
   const [isLarge, setIsLarge] = useState(false);
@@ -133,6 +136,10 @@ export function AppShell({
           <h1 className="font-display text-[1.75rem] font-bold leading-tight text-base">{title}</h1>
         </div>
 
+        <div className="flex items-center gap-2">
+        <div className="md:hidden">
+          <NotificationBell role={primaryRole} state={notifications} />
+        </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="secondary" size="icon" aria-label="Open menu">
@@ -170,6 +177,7 @@ export function AppShell({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        </div>
       </div>
 
       {/* Floating sidebar */}
@@ -280,9 +288,10 @@ export function AppShell({
 
       {/* Content: fills the space to the right of the sidebar */}
       <main className="mt-20 min-w-0 flex-1 px-4 pb-6 md:mt-0 md:px-5 md:pt-4 xl:px-6">
-        {actions && (
-          <div className="mb-4 hidden h-12 items-center justify-end gap-2 md:flex">{actions}</div>
-        )}
+        <div className="mb-4 hidden h-12 items-center justify-end gap-2 md:flex">
+          {actions}
+          <NotificationBell role={primaryRole} state={notifications} />
+        </div>
         {children}
       </main>
     </div>

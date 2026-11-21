@@ -616,3 +616,35 @@
     transform: none;
   }
 }
+
+/* Notification bell: a small shake when something new arrives, a pop on the badge, a snappy panel.
+   Only transform and opacity move; all of it is off for reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .notif-panel[data-state="open"] {
+    animation: pop-in 170ms cubic-bezier(0.23, 1, 0.32, 1) both;
+  }
+  .notif-panel[data-state="closed"] {
+    animation: pop-out 110ms cubic-bezier(0.23, 1, 0.32, 1) both;
+  }
+  .bell-ring {
+    transform-origin: 50% 12%;
+    animation: bell-ring 650ms cubic-bezier(0.23, 1, 0.32, 1) both;
+  }
+  .bell-pop {
+    animation: bell-pop 260ms cubic-bezier(0.23, 1, 0.32, 1) both;
+  }
+  @keyframes bell-ring {
+    0% { transform: rotate(0); }
+    15% { transform: rotate(14deg); }
+    30% { transform: rotate(-12deg); }
+    45% { transform: rotate(9deg); }
+    60% { transform: rotate(-6deg); }
+    80% { transform: rotate(3deg); }
+    100% { transform: rotate(0); }
+  }
+  @keyframes bell-pop {
+    from { transform: scale(0.5); opacity: 0; }
+    60% { transform: scale(1.18); opacity: 1; }
+    to { transform: scale(1); opacity: 1; }
+  }
+}
