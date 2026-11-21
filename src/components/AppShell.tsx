@@ -13,6 +13,7 @@ import {
 import type { AppRole } from "@/lib/auth";
 import { useMyRoles } from "@/lib/auth";
 import { NotificationBell, useNotifications } from "@/components/NotificationBell";
+import type { NotifScope } from "@/lib/notifications";
 
 export type ShellLink = {
   to: string;
@@ -87,7 +88,12 @@ export function AppShell({
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { primaryRole, loading, user } = useMyRoles();
   // One realtime channel for the whole shell; both bells (mobile and desktop bar) read from it.
-  const notifications = useNotifications(user?.id);
+  // The accountant area shows accounts notifications only (one person can be admin and accountant);
+  // every other area shows the notifications for the user's role.
+  const inAccountantArea = pathname.startsWith("/accountant");
+  const notifScope: NotifScope = inAccountantArea ? { area: "accountant" } : { area: "other", role: primaryRole };
+  const bellRole: AppRole = inAccountantArea ? "accountant" : primaryRole;
+  const notifications = useNotifications(user?.id, notifScope);
 
   const [pref, setPref] = useState<SidebarPref>(null);
   const [isLarge, setIsLarge] = useState(false);
@@ -138,7 +144,7 @@ export function AppShell({
 
         <div className="flex items-center gap-2">
         <div className="md:hidden">
-          <NotificationBell role={primaryRole} state={notifications} />
+          <NotificationBell role={bellRole} state={notifications} />
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -290,7 +296,7 @@ export function AppShell({
       <main className="mt-20 min-w-0 flex-1 px-4 pb-6 md:mt-0 md:px-5 md:pt-4 xl:px-6">
         <div className="mb-4 hidden h-12 items-center justify-end gap-2 md:flex">
           {actions}
-          <NotificationBell role={primaryRole} state={notifications} />
+          <NotificationBell role={bellRole} state={notifications} />
         </div>
         {children}
       </main>

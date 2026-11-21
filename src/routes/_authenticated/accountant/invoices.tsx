@@ -38,7 +38,11 @@ import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
 export const Route = createFileRoute("/_authenticated/accountant/invoices")({
-  validateSearch: validateProjectSearch,
+  // ?q= is the search text; ?project=<id> highlights that project's quotation (notification links).
+  validateSearch: (search: Record<string, unknown>): { q?: string; project?: string } => ({
+    ...validateProjectSearch(search),
+    ...(typeof search.project === "string" && search.project ? { project: search.project } : {}),
+  }),
   component: InvoicesPage,
 });
 
@@ -121,6 +125,12 @@ function InvoicesPage() {
   const [saving, setSaving] = useState(false);
   const { roles } = useMyRoles();
   const [qText, setQ] = useProjectSearchParam();
+  const { project: highlightProject } = Route.useSearch();
+  // Coming from a notification: bring that project's quotation into view once the list is loaded.
+  useEffect(() => {
+    if (!highlightProject || loading) return;
+    document.querySelector('[data-highlight="true"]')?.scrollIntoView({ block: "center" });
+  }, [highlightProject, loading]);
   // Matches the task spec; the database policy decides what is actually allowed (see setFlag).
   const canFlag = roles.includes("admin") || roles.includes("accountant");
   const [showFlagged, setShowFlagged] = useState(false);
@@ -729,7 +739,10 @@ function InvoicesPage() {
               {searchedQuotations.map((q) => (
                 <div
                   key={q.id}
-                  className="flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between"
+                  data-highlight={highlightProject && q.project_id === highlightProject ? "true" : undefined}
+                  className={`flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between ${
+                    highlightProject && q.project_id === highlightProject ? "border-primary bg-primary/5 ring-2 ring-primary/40" : ""
+                  }`}
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2 font-medium">

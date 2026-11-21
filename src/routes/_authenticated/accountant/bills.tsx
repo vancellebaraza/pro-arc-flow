@@ -35,6 +35,9 @@ import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@
 import { Check, ChevronsUpDown, Lock, X } from "lucide-react";
 
 export const Route = createFileRoute("/_authenticated/accountant/bills")({
+  // ?project=<id> highlights that project's bills (used by notification links).
+  validateSearch: (search: Record<string, unknown>): { project?: string } =>
+    typeof search.project === "string" && search.project ? { project: search.project } : {},
   component: BillsPage,
 });
 
@@ -83,6 +86,7 @@ interface QuoteLine {
 interface BillRecord {
   id: string;
   vendor_id: string;
+  project_id: string | null;
   vendor_name?: string;
   description: string;
   bill_number: string | null;
@@ -98,6 +102,7 @@ interface BillRecord {
 }
 
 function BillsPage() {
+  const { project: highlightProject } = Route.useSearch();
   const [vendors, setVendors] = useState<VendorOption[]>([]);
   const [expenseAccounts, setExpenseAccounts] = useState<AccountOption[]>([]);
   const [bills, setBills] = useState<BillRecord[]>([]);
@@ -108,6 +113,12 @@ function BillsPage() {
   const [approving, setApproving] = useState(false);
   // Synchronous lock so a double click cannot approve (and post) the same bill twice.
   const approveInFlight = useRef(false);
+
+  // Coming from a notification: bring the project's first bill into view once the list is loaded.
+  useEffect(() => {
+    if (!highlightProject || loading) return;
+    document.querySelector('[data-highlight="true"]')?.scrollIntoView({ block: "center" });
+  }, [highlightProject, loading, bills]);
 
   const [vendorId, setVendorId] = useState("");
   const [expenseAccountId, setExpenseAccountId] = useState("");
@@ -247,7 +258,7 @@ function BillsPage() {
     const { data: billData, error: billError } = await supabase
       .from("bills")
       .select(
-        "id,vendor_id,description,bill_number,status,amount,bill_date,expense_account_id,payee_name,is_quoted_labour,quotation_items(description),vendors(name,is_petty_cash),invoices(invoice_number,job_number)",
+        "id,vendor_id,project_id,description,bill_number,status,amount,bill_date,expense_account_id,payee_name,is_quoted_labour,quotation_items(description),vendors(name,is_petty_cash),invoices(invoice_number,job_number)",
       )
       .order("created_at", { ascending: false });
 
@@ -260,6 +271,7 @@ function BillsPage() {
     const mapped = (billData ?? []).map((b) => ({
       id: b.id,
       vendor_id: b.vendor_id,
+      project_id: (b.project_id as string | null) ?? null,
       vendor_name: (b.vendors as unknown as { name: string } | null)?.name ?? "Unknown vendor",
       vendor_is_petty: !!(b.vendors as unknown as { is_petty_cash: boolean } | null)?.is_petty_cash,
       payee_name: (b.payee_name as string | null) ?? null,
@@ -443,7 +455,13 @@ function BillsPage() {
           ) : (
             <div className="space-y-2">
               {bills.map((bill) => (
-                <div key={bill.id} className="flex items-center justify-between rounded-lg border p-4">
+                <div
+                  key={bill.id}
+                  data-highlight={highlightProject && bill.project_id === highlightProject ? "true" : undefined}
+                  className={`flex items-center justify-between rounded-lg border p-4 ${
+                    highlightProject && bill.project_id === highlightProject ? "border-primary bg-primary/5 ring-2 ring-primary/40" : ""
+                  }`}
+                >
                   <div>
                     <div className="font-medium">
                       {vendorLabel(bill.vendor_name, bill.vendor_is_petty, bill.payee_name)} — {bill.description}
