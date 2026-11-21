@@ -20,6 +20,7 @@ import {
   History,
   BookOpenCheck,
   Settings,
+  FolderKanban,
 } from "lucide-react";
 
 export const Route = createFileRoute("/_authenticated/accountant")({
@@ -92,6 +93,11 @@ function AccountantLayout() {
       to: "/accountant/reports",
       label: "Reports",
       icon: ScrollText,
+    },
+    {
+      to: "/accountant/project-accounts",
+      label: "Project Accounts",
+      icon: FolderKanban,
     },
     {
       to: "/accountant/account-ledger",

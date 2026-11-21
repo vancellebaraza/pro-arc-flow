@@ -19,6 +19,7 @@ import {
   BarChart3,
   Bell,
   Eye,
+  FolderKanban,
 } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -126,6 +127,7 @@ function AuthedLayout() {
       ? [
           { to: "/admin", label: "Admin", icon: ShieldCheck },
           { to: "/accountant", label: "Accountant", icon: ShieldCheck },
+          { to: "/accountant/project-accounts", label: "Project Accounts", icon: FolderKanban },
           { to: "/admin/analysis", label: "Analysis", icon: BarChart3 },
           { to: "/admin/vendors", label: "Vendor Management", icon: Briefcase },
           { to: "/admin/todos", label: "Staff To Do", icon: Calendar },

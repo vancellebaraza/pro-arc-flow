@@ -22,6 +22,8 @@ export interface PnlSummaryRow {
 }
 
 export interface PnlInvoice {
+  /** Invoice id from the RPC; used to find the payments received against it. */
+  id: string;
   invoice_number: string;
   issue_date: string;
   status: string;
@@ -212,6 +214,7 @@ export async function loadPnlDetail(projectId: string): Promise<PnlDetail> {
     margin_pct: numOrNull(d.margin_pct),
     cash_position: num(d.cash_position),
     invoices: ((d.invoices ?? []) as Record<string, unknown>[]).map((i) => ({
+      id: String(i.id ?? ""),
       invoice_number: String(i.invoice_number ?? ""),
       issue_date: String(i.issue_date ?? ""),
       status: String(i.status ?? ""),
