@@ -34,6 +34,18 @@ import {
 const tone = (n: number) => (n < 0 ? "text-red-600 dark:text-red-400" : n > 0 ? "text-emerald-600 dark:text-emerald-400" : "");
 const STATES: FinState[] = ["green", "amber", "red", "grey", "blue"];
 const NO_CARDS: AccountCard[] = [];
+type QuotedVsActualPdfModule = typeof import("@/lib/projectAccountsPdf");
+let quotedVsActualPdfModulePromise: Promise<QuotedVsActualPdfModule> | null = null;
+
+function loadQuotedVsActualPdfModule(): Promise<QuotedVsActualPdfModule> {
+  if (!quotedVsActualPdfModulePromise) {
+    quotedVsActualPdfModulePromise = import("@/lib/projectAccountsPdf").catch((error: unknown) => {
+      quotedVsActualPdfModulePromise = null;
+      throw error;
+    });
+  }
+  return quotedVsActualPdfModulePromise;
+}
 
 /** Project Accounts: a grid of project cards, and the full accounts of one project. */
 export function ProjectAccountsPage() {
@@ -438,7 +450,7 @@ function ProjectAccountsDetail({ projectId, onBack }: { projectId: string; onBac
     setBusy(task);
     setBusyLineKey(lineKey ?? null);
     try {
-      const { buildQuotedVsActualPdf } = await import("@/lib/projectAccountsPdf");
+      const { buildQuotedVsActualPdf } = await loadQuotedVsActualPdfModule();
       const { blob } = await buildQuotedVsActualPdf({
         data,
         lines: quotedVsActualLines,
