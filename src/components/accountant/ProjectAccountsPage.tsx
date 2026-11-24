@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, FileSpreadsheet, FileText, PauseCircle } from "lucide-react";
+import { ArrowLeft, ArrowRight, FileDown, FileSpreadsheet, FileText, PauseCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,7 +16,7 @@ import { NoProjectsMatch, ProjectSearchBar } from "@/components/ProjectSearchBar
 import { errorMessage } from "@/lib/errorMessage";
 import { formatDay, nairobiToday } from "@/lib/generalLedger";
 import { localDateStamp } from "@/lib/csv";
-import { kes, lineTotals, marginText, statusText } from "@/lib/projectPnl";
+import { kes, lineTotals, marginText, statusText, type PnlLine } from "@/lib/projectPnl";
 import { STATUS_LABEL } from "@/lib/services";
 import {
   STATE_META,
@@ -271,6 +271,8 @@ function Table<T>({
   footLabel,
   footSpan = 1,
   testId,
+  headerAction,
+  rowAction,
 }: {
   title: string;
   rows: T[];
@@ -280,10 +282,15 @@ function Table<T>({
   /** How many leading columns the "Subtotal" label spans. */
   footSpan?: number;
   testId: string;
+  headerAction?: ReactNode;
+  rowAction?: (row: T) => ReactNode;
 }) {
   return (
     <section className="mt-6">
-      <h2 className="mb-2 text-base font-semibold">{title}</h2>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold">{title}</h2>
+        {headerAction}
+      </div>
       <div className="overflow-x-auto rounded-xl border bg-card">
         <table className="w-full min-w-[640px] text-sm" data-testid={testId}>
           <thead>
@@ -293,12 +300,13 @@ function Table<T>({
                   {c.head}
                 </th>
               ))}
+              {rowAction && <th className="p-2 text-right font-normal">Actions</th>}
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={cols.length} className="p-3 text-muted-foreground">
+                <td colSpan={cols.length + (rowAction ? 1 : 0)} className="p-3 text-muted-foreground">
                   {empty}
                 </td>
               </tr>
@@ -310,6 +318,7 @@ function Table<T>({
                       {c.cell(r)}
                     </td>
                   ))}
+                  {rowAction && <td className="p-2 text-right">{rowAction(r)}</td>}
                 </tr>
               ))
             )}
@@ -324,6 +333,7 @@ function Table<T>({
                   {c.foot ?? ""}
                 </td>
               ))}
+              {rowAction && <td className="p-2" />}
             </tr>
           </tfoot>
         </table>
@@ -335,7 +345,8 @@ function Table<T>({
 function ProjectAccountsDetail({ projectId, onBack }: { projectId: string; onBack: () => void }) {
   const [data, setData] = useState<ProjectAccounts | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"xlsx" | "pdf" | null>(null);
+  const [busy, setBusy] = useState<"xlsx" | "pdf" | "quoted-vs-actual" | "quoted-vs-actual-all" | null>(null);
+  const [busyLineKey, setBusyLineKey] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -353,6 +364,39 @@ function ProjectAccountsDetail({ projectId, onBack }: { projectId: string; onBac
       cancelled = true;
     };
   }, [projectId]);
+
+  const voidBills = data?.bills.filter((bill) => bill.status.toLowerCase() === "void") ?? [];
+  const voidBillAmount = sumMoney(voidBills.map((bill) => bill.amount));
+  const voidBillPaid = sumMoney(voidBills.map((bill) => bill.paid));
+  const detailWithVoid = data
+    ? {
+        ...data.detail,
+        costs: sumMoney([data.detail.costs, -voidBillAmount]),
+        paid_out: sumMoney([data.detail.paid_out, -voidBillPaid]),
+        cash_position: sumMoney([data.detail.cash_position, voidBillPaid]),
+        profit: sumMoney([data.detail.profit, voidBillAmount]),
+        margin_pct:
+          data.detail.revenue === 0
+            ? null
+            : (sumMoney([data.detail.profit, voidBillAmount]) / data.detail.revenue) * 100,
+      }
+    : null;
+  const quotedVsActualLines =
+    data?.lines.map((line) => {
+      const voidActual = sumMoney(
+        voidBills
+          .filter((bill) =>
+            line.line_key === "labour"
+              ? bill.is_quoted_labour
+              : line.line_key === "other"
+                ? !bill.quotation_item_id && !bill.is_quoted_labour
+                : bill.quotation_item_id === line.line_key,
+          )
+          .map((bill) => bill.amount),
+      );
+      const actual = sumMoney([line.actual, -voidActual]);
+      return { ...line, actual, profit: sumMoney([line.quoted, -actual]) };
+    }) ?? [];
 
   async function exportFile(kind: "xlsx" | "pdf") {
     if (!data || busy) return;
@@ -386,6 +430,40 @@ function ProjectAccountsDetail({ projectId, onBack }: { projectId: string; onBac
     }
   }
 
+  async function exportQuotedVsActual(lineKey?: string) {
+    if (!data || busy) return;
+    const line = lineKey ? quotedVsActualLines.find((item) => item.line_key === lineKey) : undefined;
+    if (lineKey && !line) return;
+    const task = lineKey ? "quoted-vs-actual" : "quoted-vs-actual-all";
+    setBusy(task);
+    setBusyLineKey(lineKey ?? null);
+    try {
+      const { buildQuotedVsActualPdf } = await import("@/lib/projectAccountsPdf");
+      const { blob } = await buildQuotedVsActualPdf({
+        data,
+        lines: quotedVsActualLines,
+        selectedLine: line,
+        generated: nairobiToday(),
+      });
+      const safePart = (value: string) => value.trim().replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "") || "project";
+      const job = safePart(data.detail.project.job_number ?? "project");
+      const section = line ? safePart(line.description) : "all";
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `FusionPro-${job}-${section}-quoted-vs-actual.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (e: unknown) {
+      toast.error(errorMessage(e, "Could not build the quoted vs actual PDF."));
+    } finally {
+      setBusy(null);
+      setBusyLineKey(null);
+    }
+  }
+
   const backButton = (
     <Button variant="ghost" size="sm" onClick={onBack} className="-ml-2 mb-3">
       <ArrowLeft className="mr-1 h-4 w-4" />
@@ -412,9 +490,10 @@ function ProjectAccountsDetail({ projectId, onBack }: { projectId: string; onBac
     );
   }
 
-  const d = data.detail;
-  const lt = lineTotals(data.lines);
-  const showEng = data.lines.some((l) => l.engineer_actual !== null);
+  const d = detailWithVoid ?? data.detail;
+  const detail = d;
+  const lt = lineTotals(quotedVsActualLines);
+  const showEng = quotedVsActualLines.some((l) => l.engineer_actual !== null);
   const invSum = (f: (i: (typeof d.invoices)[number]) => number) => sumMoney(d.invoices.map(f));
 
   return (
@@ -456,21 +535,46 @@ function ProjectAccountsDetail({ projectId, onBack }: { projectId: string; onBac
       <div className="acct-stage mt-4 rounded-3xl p-3 sm:p-4">
         <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(170px,1fr))]">
           <Stat label="Revenue" value={kes(d.revenue)} sub="before VAT" />
-          <Stat label="Costs" value={kes(d.costs)} sub={d.pending_costs > 0 ? `+ ${kes(d.pending_costs)} pending` : "approved bills"} />
-          <Stat label="Profit" value={kes(d.profit)} sub={`Margin ${marginText(d.margin_pct)}`} color={tone(d.profit)} />
-          <Stat label="Received" value={kes(d.received)} sub="from client" />
-          <Stat label="Owed by client" value={kes(d.receivable)} />
-          <Stat label="Owed to vendors" value={kes(d.payable)} />
-          <Stat label="Cash position" value={kes(d.cash_position)} sub="received − paid out" color={tone(d.cash_position)} />
+          <Stat label="Costs" value={kes(detail.costs)} sub={detail.pending_costs > 0 ? `+ ${kes(detail.pending_costs)} pending` : "approved bills"} />
+          <Stat label="Profit" value={kes(detail.profit)} sub={`Margin ${marginText(detail.margin_pct)}`} color={tone(detail.profit)} />
+          <Stat label="Received" value={kes(detail.received)} sub="from client" />
+          <Stat label="Owed by client" value={kes(detail.receivable)} />
+          <Stat label="Owed to vendors" value={kes(detail.payable)} />
+          <Stat label="Cash position" value={kes(detail.cash_position)} sub="received − paid out" color={tone(detail.cash_position)} />
         </div>
       </div>
 
       <Table
         title="Quoted vs actual"
         testId="pa-lines"
-        rows={data.lines}
+        rows={quotedVsActualLines}
         empty="No quotation sections for this project."
         footLabel="Total"
+        headerAction={
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy !== null}
+            onClick={() => void exportQuotedVsActual()}
+          >
+            <FileDown className="h-4 w-4" />
+            {busy === "quoted-vs-actual-all" ? "Building…" : "Export all"}
+          </Button>
+        }
+        rowAction={(line) => (
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 px-2 text-xs"
+            disabled={busy !== null}
+            onClick={() => void exportQuotedVsActual(line.line_key)}
+          >
+            <FileDown className="h-3.5 w-3.5" />
+            {busy === "quoted-vs-actual" && busyLineKey === line.line_key
+              ? "Building…"
+              : "Export PDF"}
+          </Button>
+        )}
         cols={[
           { head: "Section", cell: (l) => l.description },
           { head: "Quoted", right: true, cell: (l) => kes(l.quoted), foot: kes(lt.quoted) },
@@ -550,8 +654,18 @@ function ProjectAccountsDetail({ projectId, onBack }: { projectId: string; onBac
           { head: "Section", cell: (b) => b.section },
           { head: "Account", cell: (b) => b.account },
           { head: "Status", cell: (b) => <span className="capitalize">{statusText(b.status)}</span> },
-          { head: "Amount", right: true, cell: (b) => kes(b.amount), foot: kes(sumMoney(data.bills.map((b) => b.amount))) },
-          { head: "Paid", right: true, cell: (b) => kes(b.paid), foot: kes(sumMoney(data.bills.map((b) => b.paid))) },
+          {
+            head: "Amount",
+            right: true,
+            cell: (b) => kes(b.amount),
+            foot: kes(sumMoney(data.bills.filter((b) => b.status.toLowerCase() !== "void").map((b) => b.amount))),
+          },
+          {
+            head: "Paid",
+            right: true,
+            cell: (b) => kes(b.paid),
+            foot: kes(sumMoney(data.bills.filter((b) => b.status.toLowerCase() !== "void").map((b) => b.paid))),
+          },
         ]}
       />
 

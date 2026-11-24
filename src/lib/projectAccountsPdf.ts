@@ -4,7 +4,7 @@
 // proportions. Every figure is the one shown on screen.
 import type { CellHookData } from "jspdf-autotable";
 import { formatDay } from "./generalLedger";
-import { kes, lineTotals, marginText, statusText } from "./projectPnl";
+import { kes, lineTotals, marginText, statusText, type PnlLine } from "./projectPnl";
 import { stageText, sumMoney, type ProjectAccounts } from "./projectAccounts";
 import { loadLogo } from "./projectPnlPdf";
 
@@ -15,6 +15,38 @@ const GREY: RGB = [107, 107, 107];
 const GREEN: RGB = [21, 128, 61];
 const HAIRLINE: RGB = [226, 226, 226];
 const SOFT: RGB = [246, 246, 244];
+
+type PdfLogo = { data: string; w: number; h: number } | null;
+type PdfLibraries = [typeof import("jspdf"), typeof import("jspdf-autotable")];
+
+let pdfLibrariesPromise: Promise<PdfLibraries> | null = null;
+let logoPromise: Promise<PdfLogo> | null = null;
+
+function loadPdfLibraries(): Promise<PdfLibraries> {
+  if (!pdfLibrariesPromise) {
+    pdfLibrariesPromise = Promise.all([import("jspdf"), import("jspdf-autotable")]).catch((error: unknown) => {
+      pdfLibrariesPromise = null;
+      throw error;
+    });
+  }
+  return pdfLibrariesPromise;
+}
+
+function loadCachedLogo(): Promise<PdfLogo> {
+  if (!logoPromise) {
+    logoPromise = loadLogo().then(
+      (logo) => {
+        if (!logo) logoPromise = null;
+        return logo;
+      },
+      (error: unknown) => {
+        logoPromise = null;
+        throw error;
+      },
+    );
+  }
+  return logoPromise;
+}
 
 const PAGE_W = 297;
 const LEFT = 14;
@@ -32,11 +64,7 @@ export interface ProjectAccountsPdfInput {
 export async function buildProjectAccountsPdf(
   input: ProjectAccountsPdfInput,
 ): Promise<{ blob: Blob; pages: number }> {
-  const [{ jsPDF }, { default: autoTable }, logo] = await Promise.all([
-    import("jspdf"),
-    import("jspdf-autotable"),
-    loadLogo(),
-  ]);
+  const [[{ jsPDF }, { default: autoTable }], logo] = await Promise.all([loadPdfLibraries(), loadCachedLogo()]);
   const { data } = input;
   const d = data.detail;
   const doc = new jsPDF({ unit: "mm", format: "a4", orientation: "landscape" });
@@ -356,4 +384,285 @@ export async function buildProjectAccountsPdf(
   }
 
   return { blob: doc.output("blob"), pages };
+}
+
+export interface QuotedVsActualPdfInput {
+  data: ProjectAccounts;
+  lines: PnlLine[];
+  selectedLine?: PnlLine;
+  generated: string;
+}
+
+interface QuotedLine {
+  description: string;
+  unit: string;
+  qty: string;
+  unitCost: number | null;
+  amount: number;
+}
+
+export async function buildQuotedVsActualPdf(
+  input: QuotedVsActualPdfInput,
+): Promise<{ blob: Blob; pages: number }> {
+  const [[{ jsPDF }, { default: autoTable }], logo] = await Promise.all([loadPdfLibraries(), loadCachedLogo()]);
+  const { data } = input;
+  const doc = new jsPDF({ unit: "mm", format: "a4", orientation: "landscape" });
+  const finalY = () =>
+    (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 0;
+  const jobNumber = data.detail.project.job_number ?? "No job number";
+  const projectTitle = data.detail.project.title ?? "Untitled project";
+  const projectLabel = `${jobNumber}  ·  ${projectTitle}`;
+  const safeItems = [...data.quotationItems].sort((a, b) => a.sort_order - b.sort_order);
+  const filteredBills = data.bills.filter((bill) => bill.status.toLowerCase() !== "void");
+  const summaryLines = input.selectedLine ? [input.selectedLine] : input.lines;
+  const isAll = !input.selectedLine;
+  const FOOTER_RULE_Y = 195;
+  const LEFT = 14;
+  const RIGHT = 283;
+  const TOP = 15;
+  const RED: RGB = [200, 32, 43];
+  const INK: RGB = [26, 26, 26];
+  const GREY: RGB = [107, 107, 107];
+  const GREEN: RGB = [21, 128, 61];
+  const HAIRLINE: RGB = [226, 226, 226];
+
+  function drawHeader(sectionName: string) {
+    if (logo) {
+      const scale = Math.min(62 / logo.w, 16 / logo.h);
+      const fmt = logo.data.startsWith("data:image/png") ? "PNG" : "JPEG";
+      doc.addImage(logo.data, fmt, LEFT, TOP - 3, logo.w * scale, logo.h * scale);
+    } else {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(18);
+      doc.setTextColor(...INK);
+      doc.text("Fusion", LEFT, TOP + 6);
+      doc.setTextColor(...RED);
+      doc.text("Pro", LEFT + doc.getTextWidth("Fusion"), TOP + 6);
+    }
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.5);
+    doc.setTextColor(...GREY);
+    doc.text(`Generated ${formatDay(input.generated)}`, RIGHT, TOP, { align: "right" });
+    doc.text("All amounts in KES", RIGHT, TOP + 5, { align: "right" });
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(12);
+    doc.setTextColor(...INK);
+    doc.text(projectLabel, LEFT, TOP + 22, { maxWidth: RIGHT - LEFT });
+    doc.setFontSize(15);
+    doc.text(sectionName, LEFT, TOP + 31, { maxWidth: RIGHT - LEFT });
+    doc.setFillColor(...RED);
+    doc.rect(LEFT, TOP + 36, 18, 0.7, "F");
+  }
+
+  const tableBase = {
+    margin: { left: LEFT, right: 14, top: 57, bottom: 14 },
+    theme: "plain" as const,
+    showHead: "everyPage" as const,
+    rowPageBreak: "avoid" as const,
+    styles: {
+      font: "helvetica",
+      fontSize: 8.5,
+      textColor: INK,
+      cellPadding: { top: 2, bottom: 2, left: 3, right: 3 },
+      lineColor: HAIRLINE,
+      lineWidth: { bottom: 0.2 },
+      valign: "top" as const,
+      overflow: "linebreak" as const,
+    },
+    headStyles: {
+      fontSize: 7,
+      fontStyle: "normal" as const,
+      textColor: GREY,
+      lineColor: INK,
+      lineWidth: { bottom: 0.3 },
+    },
+    footStyles: {
+      fontStyle: "bold" as const,
+      textColor: INK,
+      fillColor: [255, 255, 255] as RGB,
+      lineColor: INK,
+      lineWidth: { top: 0.3 },
+    },
+  };
+
+  const tone = (amount: number): RGB => (amount < 0 ? RED : amount > 0 ? GREEN : INK);
+  const drawFooter = () => {
+    const pages = doc.getNumberOfPages();
+    for (let page = 1; page <= pages; page++) {
+      doc.setPage(page);
+      doc.setDrawColor(...HAIRLINE);
+      doc.setLineWidth(0.2);
+      doc.line(LEFT, FOOTER_RULE_Y, RIGHT, FOOTER_RULE_Y);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(8);
+      doc.setTextColor(...GREY);
+      doc.text(`FusionPro Accounting  ·  Quoted vs actual  ·  ${jobNumber} ${projectTitle}`, LEFT, 201);
+      doc.text(`Page ${page} of ${pages}`, RIGHT, 201, { align: "right" });
+    }
+  };
+
+  function quoteLinesFor(line: PnlLine): QuotedLine[] | null {
+    if (line.line_key === "other") return null;
+    if (line.line_key === "labour") {
+      return [{ description: "Labour", unit: "—", qty: "—", unitCost: null, amount: line.quoted }];
+    }
+    const selected = safeItems.find((item) => item.id === line.line_key);
+    if (!selected) return [];
+    const following = safeItems.slice(safeItems.indexOf(selected) + 1);
+    const nextSubtitle = following.findIndex((item) => item.type?.toLowerCase() === "subtitle");
+    const rows =
+      selected.type?.toLowerCase() === "subtitle"
+        ? nextSubtitle < 0
+          ? following
+          : following.slice(0, nextSubtitle)
+        : [selected];
+    return rows.map((item) => ({
+      description: item.description,
+      unit: item.unit ?? "—",
+      qty: String(item.qty),
+      unitCost: item.unit_cost,
+      amount: item.amount,
+    }));
+  }
+
+  function billsFor(line: PnlLine) {
+    return filteredBills.filter((bill) =>
+      line.line_key === "labour"
+        ? bill.is_quoted_labour
+        : line.line_key === "other"
+          ? !bill.quotation_item_id && !bill.is_quoted_labour
+          : bill.quotation_item_id === line.line_key,
+    );
+  }
+
+  function table(
+    sectionName: string,
+    head: string[],
+    body: (string | { content: string; styles: Record<string, unknown> })[][],
+    foot: (string | number)[],
+    amountCols: number[],
+    startY: number,
+    empty?: string,
+  ) {
+    const rows = body.length
+      ? body
+      : [[{ content: empty ?? "No rows", colSpan: head.length, styles: { textColor: GREY, fontStyle: "italic" } }]];
+    const footRow = [{ content: String(foot[0]), colSpan: head.length - foot.length + 1 }, ...foot.slice(1).map(String)];
+    autoTable(doc, {
+      ...tableBase,
+      startY,
+      head: [head],
+      body: rows,
+      foot: [footRow],
+      columnStyles: amountCols.reduce<Record<number, { halign: "right" }>>((styles, col) => {
+        styles[col] = { halign: "right" };
+        return styles;
+      }, {}),
+      didDrawPage: () => drawHeader(sectionName),
+      didParseCell: (hook: CellHookData) => {
+        if (hook.section === "head" && amountCols.includes(hook.column.index)) hook.cell.styles.halign = "right";
+        if (hook.section === "foot" && hook.column.index > 0) hook.cell.styles.halign = "right";
+      },
+    } as never);
+  }
+
+  if (isAll) {
+    const totals = lineTotals(summaryLines);
+    const summaryRows = summaryLines.map((line) => [
+      line.description,
+      line.line_key === "other" ? "—" : kes(line.quoted),
+      kes(line.actual),
+      { content: kes(line.profit), styles: { fontStyle: "bold", textColor: tone(line.profit) } },
+    ]);
+    table(
+      "Quoted vs actual summary",
+      ["SECTION", "QUOTED", "ACTUAL (BILLS)", "PROFIT / LOSS"],
+      summaryRows,
+      ["Total", kes(totals.quoted), kes(totals.actual), kes(totals.profit)],
+      [1, 2, 3],
+      58,
+      "No quotation sections for this project.",
+    );
+  }
+
+  function sectionBlock(line: PnlLine, startY: number) {
+    const quotes = quoteLinesFor(line);
+    const billRows = billsFor(line).map((bill) => [
+      formatDay(bill.bill_date),
+      bill.vendor_is_petty ? bill.payee_name?.trim() || "Petty Cash" : bill.vendor,
+      bill.description?.trim() || "—",
+      statusText(bill.status),
+      kes(bill.amount),
+    ]);
+    const quoteRows =
+      quotes?.map((row) => [
+        row.description,
+        row.unit,
+        row.qty,
+        row.unitCost === null ? "—" : kes(row.unitCost),
+        kes(row.amount),
+      ]) ?? [];
+    drawHeader(line.description);
+    const gap = 3;
+    const cardW = (RIGHT - LEFT - gap * 2) / 3;
+    const cardY = startY;
+    const summary = [
+      { label: "QUOTED", value: line.line_key === "other" ? "—" : kes(line.quoted), color: INK },
+      { label: "ACTUAL (BILLS)", value: kes(line.actual), color: INK },
+      { label: "PROFIT / LOSS", value: kes(line.profit), color: tone(line.profit) },
+    ];
+    summary.forEach((card, index) => {
+      const x = LEFT + index * (cardW + gap);
+      doc.setFillColor(246, 246, 244);
+      doc.setDrawColor(...HAIRLINE);
+      doc.setLineWidth(0.2);
+      doc.roundedRect(x, cardY, cardW, 19, 1.2, 1.2, "FD");
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(7);
+      doc.setTextColor(...GREY);
+      doc.text(card.label, x + 3, cardY + 6);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(11);
+      doc.setTextColor(...card.color);
+      doc.text(card.value, x + 3, cardY + 14);
+    });
+    let y = cardY + 26;
+
+    if (quotes !== null) {
+      table(
+        line.description,
+        ["QUOTED LINES", "UNIT", "QTY", "UNIT COST", "AMOUNT"],
+        quoteRows,
+        ["Total", kes(sumMoney(quotes.map((row) => row.amount)))],
+        [3, 4],
+        y,
+        "No quoted items listed.",
+      );
+      y = finalY() + 8;
+    }
+
+    table(
+      line.description,
+      ["DATE", "VENDOR", "DESCRIPTION", "STATUS", "AMOUNT"],
+      billRows,
+      ["Total", kes(sumMoney(billsFor(line).map((bill) => bill.amount)))],
+      [4],
+      y,
+      "No bills tied yet",
+    );
+    return finalY() + 8;
+  }
+
+  if (input.selectedLine) {
+    sectionBlock(input.selectedLine, 58);
+  } else {
+    for (const line of input.lines) {
+      doc.addPage();
+      sectionBlock(line, 58);
+    }
+  }
+
+  drawFooter();
+  return { blob: doc.output("blob"), pages: doc.getNumberOfPages() };
 }

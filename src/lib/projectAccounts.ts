@@ -91,14 +91,24 @@ export async function loadAccountCards(): Promise<AccountCard[]> {
       supabase.from("quotations").select("project_id").eq("status", "approved").order("id").range(a, b),
     );
     const ids = [...new Set([...summary.map((r) => r.project_id), ...approved.map((r) => r.project_id)])];
-    const projects = await inChunks<ProjectRow>(ids, (chunk) =>
-      supabase
-        .from("projects")
-        .select("id,job_number,title,location,status,on_hold,archived,client_id,client_display_name")
-        .in("id", chunk),
-    );
+    const [projects, voidBills] = await Promise.all([
+      inChunks<ProjectRow>(ids, (chunk) =>
+        supabase
+          .from("projects")
+          .select("id,job_number,title,location,status,on_hold,archived,client_id,client_display_name")
+          .in("id", chunk),
+      ),
+      inChunks<{ project_id: string | null; amount: number | string }>(ids, (chunk) =>
+        supabase.from("bills").select("project_id,amount").eq("status", "void").in("project_id", chunk),
+      ),
+    ]);
     const byId = new Map(projects.map((p) => [p.id, p]));
     const inSummary = new Map(summary.map((r) => [r.project_id, r]));
+    const voidCostCents = new Map<string, number>();
+    for (const bill of voidBills) {
+      if (!bill.project_id) continue;
+      voidCostCents.set(bill.project_id, (voidCostCents.get(bill.project_id) ?? 0) + c(Number(bill.amount) || 0));
+    }
 
     const clientIds = [...new Set(projects.map((p) => p.client_id).filter((v): v is string => !!v))];
     const profiles = await inChunks<{ id: string; full_name: string | null }>(clientIds, (chunk) =>
@@ -139,8 +149,8 @@ export async function loadAccountCards(): Promise<AccountCard[]> {
       const s = inSummary.get(id);
       if (p.archived && !s) continue; // archived projects only show when money has moved
       const revenue = s?.revenue ?? 0;
-      const costs = s?.costs ?? 0;
-      const profit = s?.profit ?? 0;
+      const costs = k(c(s?.costs ?? 0) - (voidCostCents.get(id) ?? 0));
+      const profit = k(c(s?.profit ?? 0) + (voidCostCents.get(id) ?? 0));
       const invoiced = invoicedCents.has(id);
       const owed = k((invoicedCents.get(id) ?? 0) - c(s?.received ?? 0));
       cards.push({
@@ -201,11 +211,28 @@ export interface BillRow {
   bill_number: string | null;
   bill_date: string;
   vendor: string;
+  description: string | null;
+  payee_name: string | null;
+  vendor_is_petty: boolean;
   section: string;
   account: string;
   status: string;
   amount: number;
   paid: number;
+  quotation_item_id: string | null;
+  is_quoted_labour: boolean;
+}
+
+export interface QuotationItemRow {
+  id: string;
+  quotation_id: string;
+  type: string | null;
+  description: string;
+  unit: string | null;
+  qty: number;
+  unit_cost: number;
+  amount: number;
+  sort_order: number;
 }
 
 export interface VendorPaymentRow {
@@ -223,6 +250,7 @@ export interface ProjectAccounts {
   billTo: string | null;
   clientPayments: ClientPaymentRow[];
   bills: BillRow[];
+  quotationItems: QuotationItemRow[];
   vendorPayments: VendorPaymentRow[];
 }
 
@@ -255,8 +283,8 @@ export async function loadProjectAccounts(projectId: string): Promise<ProjectAcc
         id: string;
         is_quoted_labour: boolean | null;
         quotation_items: { description: string | null } | null;
-      }>(billIds, (chunk) =>
-        supabase.from("bills").select("id,is_quoted_labour,quotation_items(description)").in("id", chunk) as never,
+      } & { quotation_item_id: string | null }>(billIds, (chunk) =>
+        supabase.from("bills").select("id,is_quoted_labour,quotation_item_id,quotation_items(description)").in("id", chunk) as never,
       ),
       inChunks<{
         bill_id: string;
@@ -284,6 +312,19 @@ export async function loadProjectAccounts(projectId: string): Promise<ProjectAcc
     }
     const billTo = [...new Set(invMeta.map((i) => i.client_display_name).filter((v): v is string => !!v))].join(", ") || null;
 
+    const sectionIds = [...new Set(lines.map((line) => line.line_key).filter((key) => key !== "labour" && key !== "other"))];
+    const sectionItems = await inChunks<{ id: string; quotation_id: string }>(sectionIds, (chunk) =>
+      supabase.from("quotation_items").select("id,quotation_id").in("id", chunk),
+    );
+    const quotationIds = [...new Set(sectionItems.map((item) => item.quotation_id))];
+    const quotationItems = await inChunks<QuotationItemRow>(quotationIds, (chunk) =>
+      supabase
+        .from("quotation_items")
+        .select("id,quotation_id,type,description,unit,qty,unit_cost,amount,sort_order")
+        .in("quotation_id", chunk)
+        .order("sort_order"),
+    );
+
     const invNo = new Map(detail.invoices.map((i) => [i.id, i.invoice_number]));
     const clientPayments: ClientPaymentRow[] = allocs
       .map((a) => ({
@@ -303,11 +344,16 @@ export async function loadProjectAccounts(projectId: string): Promise<ProjectAcc
         bill_number: b.bill_number,
         bill_date: b.bill_date,
         vendor: b.vendor ?? "—",
+        description: b.description,
+        payee_name: b.payee_name,
+        vendor_is_petty: b.vendor_is_petty,
         section: m?.is_quoted_labour ? "Labour" : (m?.quotation_items?.description ?? "—"),
         account: b.expense_account ?? "—",
         status: b.status,
         amount: b.amount,
         paid: b.paid,
+        quotation_item_id: m?.quotation_item_id ?? null,
+        is_quoted_labour: !!m?.is_quoted_labour,
       };
     });
 
@@ -339,7 +385,16 @@ export async function loadProjectAccounts(projectId: string): Promise<ProjectAcc
       .map((g) => ({ ...g.row, amount: k(g.cents) }))
       .sort((x, y) => x.date.localeCompare(y.date));
 
-    return { detail, lines, clientName, billTo, clientPayments, bills, vendorPayments };
+    return {
+      detail,
+      lines,
+      clientName,
+      billTo,
+      clientPayments,
+      bills,
+      quotationItems: quotationItems.sort((a, b) => a.sort_order - b.sort_order),
+      vendorPayments,
+    };
   } catch (e) {
     throw new Error(errorMessage(e, "Could not load this project's accounts."));
   }
