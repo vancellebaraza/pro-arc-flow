@@ -27,6 +27,8 @@ import { logAudit } from "@/lib/auditLog";
 import { ConfirmDialog } from "@/components/accountant/ConfirmDialog";
 import { CsvButton } from "@/components/accountant/CsvButton";
 import { useMyRoles } from "@/lib/auth";
+import { JournalLinkFields } from "@/components/accountant/JournalLinkFields";
+import { loadLinkOptions, projectLabel, type LinkOptions } from "@/lib/journalLinks";
 
 // Reversals carry this prefix plus the original entry id in `reference`, which is the only link the
 // create_manual_journal_entry RPC lets us store (it forces source_id to null).
@@ -54,6 +56,8 @@ interface JournalEntry {
   reference: string | null;
   source_type: string | null;
   status: string;
+  project_id: string | null;
+  invoice_id: string | null;
   lines: JournalLine[];
 }
 
@@ -92,6 +96,10 @@ function JournalPage() {
   const [description, setDescription] = useState("");
   const [reference, setReference] = useState("");
   const [lines, setLines] = useState<DraftLine[]>([emptyLine(), emptyLine()]);
+  // Empty string = not tied to a project / invoice.
+  const [projectId, setProjectId] = useState("");
+  const [invoiceId, setInvoiceId] = useState("");
+  const [linkOptions, setLinkOptions] = useState<LinkOptions>({ projects: [], invoices: [] });
 
   const queryClient = useQueryClient();
   const { roles } = useMyRoles();
@@ -123,9 +131,17 @@ function JournalPage() {
     for (const a of accList) accMap.set(a.id, a);
     setAccountMap(accMap);
 
+    try {
+      setLinkOptions(await loadLinkOptions());
+    } catch (error: unknown) {
+      toast.error(
+        `Could not load projects and invoices: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+
     const { data: entryRows } = await supabase
       .from("journal_entries")
-      .select("id,entry_date,description,reference,source_type,status")
+      .select("id,entry_date,description,reference,source_type,status,project_id,invoice_id")
       .order("entry_date", { ascending: false })
       .order("created_at", { ascending: false })
       .limit(300);
@@ -174,6 +190,25 @@ function JournalPage() {
     return a ? `${a.code} — ${a.name}` : accountId;
   }
 
+  const projectById = useMemo(
+    () => new Map(linkOptions.projects.map((p) => [p.id, p])),
+    [linkOptions],
+  );
+  const invoiceById = useMemo(
+    () => new Map(linkOptions.invoices.map((i) => [i.id, i])),
+    [linkOptions],
+  );
+
+  /** "FP-xxxx · title" and the invoice number; empty strings when there is none. */
+  function linkText(forProject: string | null, forInvoice: string | null) {
+    const project = forProject ? projectById.get(forProject) : undefined;
+    const invoice = forInvoice ? invoiceById.get(forInvoice) : undefined;
+    return {
+      project: project ? projectLabel(project) : "",
+      invoice: invoice?.invoice_number ?? "",
+    };
+  }
+
   const filtered = entries.filter((e) => {
     if (!q) return true;
     const needle = q.toLowerCase();
@@ -181,6 +216,9 @@ function JournalPage() {
       e.description.toLowerCase().includes(needle) ||
       (e.reference ?? "").toLowerCase().includes(needle) ||
       (e.source_type ?? "").toLowerCase().includes(needle) ||
+      Object.values(linkText(e.project_id, e.invoice_id)).some((v) =>
+        v.toLowerCase().includes(needle),
+      ) ||
       e.lines.some((l) => accountLabel(l.account_id).toLowerCase().includes(needle))
     );
   });
@@ -231,6 +269,17 @@ function JournalPage() {
     );
   }
 
+  /** The project and invoice an entry is tied to, read from the database. */
+  async function freshLinks(entryId: string) {
+    const { data, error } = await supabase
+      .from("journal_entries")
+      .select("project_id,invoice_id")
+      .eq("id", entryId)
+      .single();
+    if (error) throw error;
+    return data as unknown as { project_id: string | null; invoice_id: string | null };
+  }
+
   async function openEdit(entry: JournalEntry) {
     if (openingEditId) return;
     setOpeningEditId(entry.id);
@@ -252,6 +301,7 @@ function JournalPage() {
         .select("id,account_id,debit,credit,memo")
         .eq("journal_entry_id", entry.id);
       if (linesError) throw linesError;
+      const links = await freshLinks(entry.id);
 
       const fresh: JournalLine[] = (freshLines ?? []).map((l) => ({
         id: l.id,
@@ -268,7 +318,14 @@ function JournalPage() {
       }));
       while (draft.length < 2) draft.push(emptyLine());
 
-      setEditTarget({ ...entry, lines: fresh });
+      setEditTarget({ ...entry, ...links, lines: fresh });
+      setProjectId(links.project_id ?? "");
+      if (links.invoice_id && invoiceById.get(links.invoice_id)?.status === "void") {
+        setInvoiceId("");
+        toast.info("This entry's invoice is now void, so it is left off the corrected entry.");
+      } else {
+        setInvoiceId(links.invoice_id ?? "");
+      }
       setEntryDate(entry.entry_date);
       setDescription(entry.description ?? "");
       setReference(entry.reference ?? "");
@@ -324,6 +381,8 @@ function JournalPage() {
           ...(l.memo ? { memo: l.memo } : {}),
         })),
         p_reason: editReason.trim(),
+        p_project_id: projectId || null,
+        p_invoice_id: invoiceId || null,
       });
       if (error) throw new Error(error.message);
       toast.success("Entry corrected. The original was reversed and a new entry posted.");
@@ -378,12 +437,28 @@ function JournalPage() {
         memo: `Reversal${l.memo ? `: ${l.memo}` : ""}`,
       }));
 
+      // The reversal carries the same project and invoice, so the two cancel out there.
+      const links = await freshLinks(original.id);
+      let reversalInvoiceId = links.invoice_id;
+      if (reversalInvoiceId) {
+        const { data: invoice, error: invoiceError } = await supabase
+          .from("invoices")
+          .select("status")
+          .eq("id", reversalInvoiceId)
+          .single();
+        if (invoiceError) throw invoiceError;
+        // The database refuses a void invoice; the project link alone still nets the reversal.
+        if (invoice.status === "void") reversalInvoiceId = null;
+      }
+
       const description = `Reversal of: ${original.description} (Reason: ${reason})`;
       const { data: entryId, error } = await supabase.rpc("create_manual_journal_entry", {
         p_entry_date: todayISO(),
         p_description: description,
         p_reference: ref,
         p_lines: payload,
+        p_project_id: links.project_id,
+        p_invoice_id: reversalInvoiceId,
       });
       if (error) {
         // The unique index on REV: references catches a concurrent reversal the pre-check missed.
@@ -402,6 +477,8 @@ function JournalPage() {
         reference: ref,
         reverses: original.id,
         reason,
+        project_id: links.project_id,
+        invoice_id: reversalInvoiceId,
         source_type: "manual",
         lines: payload,
       });
@@ -423,6 +500,8 @@ function JournalPage() {
     setDescription("");
     setReference("");
     setLines([emptyLine(), emptyLine()]);
+    setProjectId("");
+    setInvoiceId("");
   }
 
   function openNewEntry() {
@@ -514,6 +593,8 @@ function JournalPage() {
         p_description: description.trim(),
         p_reference: reference.trim() || null,
         p_lines: payload,
+        p_project_id: projectId || null,
+        p_invoice_id: invoiceId || null,
       });
 
       if (error) throw error;
@@ -522,6 +603,8 @@ function JournalPage() {
         entry_date: entryDate,
         description: description.trim(),
         reference: reference.trim() || null,
+        project_id: projectId || null,
+        invoice_id: invoiceId || null,
         source_type: "manual",
         lines: payload,
       });
@@ -565,6 +648,8 @@ function JournalPage() {
               "Description",
               "Source",
               "Reference",
+              "Project",
+              "Invoice",
               "Account",
               "Memo",
               "Debit",
@@ -576,6 +661,8 @@ function JournalPage() {
                 e.description,
                 e.source_type,
                 e.reference,
+                linkText(e.project_id, e.invoice_id).project,
+                linkText(e.project_id, e.invoice_id).invoice,
                 accountLabel(l.account_id),
                 l.memo,
                 l.debit || "",
@@ -635,7 +722,16 @@ function JournalPage() {
                         )}
                       </td>
                       <td className="p-3 whitespace-nowrap">{entry.entry_date}</td>
-                      <td className="p-3">{entry.description}</td>
+                      <td className="p-3">
+                        {entry.description}
+                        {(entry.project_id || entry.invoice_id) && (
+                          <div className="mt-0.5 text-xs text-muted-foreground">
+                            {Object.values(linkText(entry.project_id, entry.invoice_id))
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </div>
+                        )}
+                      </td>
                       <td className="p-3 text-muted-foreground capitalize">
                         {entry.source_type ?? "—"}
                       </td>
@@ -769,6 +865,10 @@ function JournalPage() {
                   <div className="break-words text-xs text-muted-foreground">
                     Ref: {editTarget.reference ?? "—"}
                   </div>
+                  <div className="break-words text-xs text-muted-foreground">
+                    Project: {linkText(editTarget.project_id, null).project || "—"} · Invoice:{" "}
+                    {linkText(null, editTarget.invoice_id).invoice || "—"}
+                  </div>
                   <div className="mt-2 space-y-1">
                     {editTarget.lines.map((l) => (
                       <div key={l.id} className="flex justify-between gap-2 text-sm">
@@ -789,6 +889,10 @@ function JournalPage() {
                   </div>
                   <div className="break-words text-xs text-muted-foreground">
                     Ref: {reference.trim() || "—"}
+                  </div>
+                  <div className="break-words text-xs text-muted-foreground">
+                    Project: {linkText(projectId, null).project || "—"} · Invoice:{" "}
+                    {linkText(null, invoiceId).invoice || "—"}
                   </div>
                   <div className="mt-2 space-y-1">
                     {lines
@@ -865,6 +969,16 @@ function JournalPage() {
                 required
               />
             </div>
+
+            <JournalLinkFields
+              options={linkOptions}
+              projectId={projectId}
+              invoiceId={invoiceId}
+              onChange={(project, invoice) => {
+                setProjectId(project);
+                setInvoiceId(invoice);
+              }}
+            />
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">

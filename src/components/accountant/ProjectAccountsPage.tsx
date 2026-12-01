@@ -16,7 +16,8 @@ import { NoProjectsMatch, ProjectSearchBar } from "@/components/ProjectSearchBar
 import { errorMessage } from "@/lib/errorMessage";
 import { formatDay, nairobiToday } from "@/lib/generalLedger";
 import { localDateStamp } from "@/lib/csv";
-import { kes, lineTotals, marginText, statusText, type PnlLine } from "@/lib/projectPnl";
+import { kes, lineTotals, marginText, revenueSplit, statusText, type PnlLine } from "@/lib/projectPnl";
+import { JournalAdjustmentsTable } from "@/components/accountant/JournalAdjustmentsTable";
 import { STATUS_LABEL } from "@/lib/services";
 import {
   STATE_META,
@@ -546,7 +547,7 @@ function ProjectAccountsDetail({ projectId, onBack }: { projectId: string; onBac
 
       <div className="acct-stage mt-4 rounded-3xl p-3 sm:p-4">
         <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(170px,1fr))]">
-          <Stat label="Revenue" value={kes(d.revenue)} sub="before VAT" />
+          <Stat label="Revenue" value={kes(d.revenue)} sub={revenueSplit(d)?.join(", ") ?? "before VAT"} />
           <Stat label="Costs" value={kes(detail.costs)} sub={detail.pending_costs > 0 ? `+ ${kes(detail.pending_costs)} pending` : "approved bills"} />
           <Stat label="Profit" value={kes(detail.profit)} sub={`Margin ${marginText(detail.margin_pct)}`} color={tone(detail.profit)} />
           <Stat label="Received" value={kes(detail.received)} sub="from client" />
@@ -696,6 +697,11 @@ function ProjectAccountsDetail({ projectId, onBack }: { projectId: string; onBac
           { head: "Amount", right: true, cell: (p) => kes(p.amount), foot: kes(sumMoney(data.vendorPayments.map((p) => p.amount))) },
         ]}
       />
+
+      <section className="mt-6" data-testid="pa-adjustments">
+        <h2 className="mb-2 font-display text-lg font-bold">Journal adjustments</h2>
+        <JournalAdjustmentsTable adjustments={d.adjustments} />
+      </section>
     </div>
   );
 }

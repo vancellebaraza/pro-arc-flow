@@ -13,6 +13,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ReportDateBar } from "@/components/accountant/ReportDateBar";
+import { JournalAdjustmentsTable } from "@/components/accountant/JournalAdjustmentsTable";
 import { downloadCsvFile, localDateStamp } from "@/lib/csv";
 import { nairobiToday, periodLabel } from "@/lib/generalLedger";
 import { errorMessage } from "@/lib/errorMessage";
@@ -24,6 +25,8 @@ import {
   loadPnlLines,
   loadPnlSummary,
   marginText,
+  profitRule,
+  revenueSplit,
   statusText,
   summaryCsv,
   totalsOf,
@@ -151,11 +154,13 @@ function DetailView({ projectId, onBack }: { projectId: string; onBack: () => vo
           <p className="text-sm text-muted-foreground">Loading…</p>
         ) : (
           <>
-            <p className="text-sm text-muted-foreground">
-              Profit = invoices before VAT minus approved bills. Draft bills are shown as pending.
-            </p>
+            <p className="text-sm text-muted-foreground">{profitRule(detail)}</p>
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-              <Stat label="Revenue (before VAT)" value={kes(detail.revenue)} />
+              <Stat
+                label="Revenue (before VAT)"
+                value={kes(detail.revenue)}
+                sub={revenueSplit(detail)?.join(", ")}
+              />
               <Stat
                 label="Costs"
                 value={kes(detail.costs)}
@@ -345,6 +350,11 @@ function DetailView({ projectId, onBack }: { projectId: string; onBack: () => vo
                   </tfoot>
                 </table>
               </div>
+            </div>
+
+            <div>
+              <h3 className="mb-2 font-medium">Journal adjustments</h3>
+              <JournalAdjustmentsTable adjustments={detail.adjustments} />
             </div>
           </>
         )}

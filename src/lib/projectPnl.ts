@@ -49,6 +49,15 @@ export interface PnlBill {
   invoice_number: string | null;
 }
 
+/** A manual journal entry tied to the project. */
+export interface PnlAdjustment {
+  entry_date: string;
+  reference: string | null;
+  description: string;
+  invoice_number: string | null;
+  lines: { account: string; debit: number; credit: number; memo: string | null }[];
+}
+
 export interface PnlDetail {
   project: {
     id: string;
@@ -70,6 +79,12 @@ export interface PnlDetail {
   profit: number;
   margin_pct: number | null;
   cash_position: number;
+  /** Revenue from invoices alone; revenue = this plus revenue_adjustments. */
+  invoiced_revenue: number;
+  revenue_adjustments: number;
+  cost_adjustments: number;
+  receivable_adjustments: number;
+  adjustments: PnlAdjustment[];
   invoices: PnlInvoice[];
   bills: PnlBill[];
 }
@@ -213,6 +228,25 @@ export async function loadPnlDetail(projectId: string): Promise<PnlDetail> {
     profit: num(d.profit),
     margin_pct: numOrNull(d.margin_pct),
     cash_position: num(d.cash_position),
+    invoiced_revenue: num(d.invoiced_revenue),
+    revenue_adjustments: num(d.revenue_adjustments),
+    cost_adjustments: num(d.cost_adjustments),
+    receivable_adjustments: num(d.receivable_adjustments),
+    adjustments: ((d.adjustments ?? []) as Record<string, unknown>[]).map((a) => ({
+      entry_date: String(a.entry_date ?? ""),
+      reference: (a.reference as string | null) ?? null,
+      description: String(a.description ?? ""),
+      invoice_number: (a.invoice_number as string | null) ?? null,
+      lines: ((a.lines ?? []) as Record<string, unknown>[])
+        .map((l) => ({
+          account: String(l.account ?? ""),
+          debit: num(l.debit),
+          credit: num(l.credit),
+          memo: (l.memo as string | null) ?? null,
+        }))
+        // Debits first, as a journal is written.
+        .sort((x, y) => y.debit - x.debit),
+    })),
     invoices: ((d.invoices ?? []) as Record<string, unknown>[]).map((i) => ({
       id: String(i.id ?? ""),
       invoice_number: String(i.invoice_number ?? ""),
@@ -253,6 +287,29 @@ export function marginText(m: number | null): string {
 }
 
 export const statusText = (s: string | null) => (s ? s.replace(/_/g, " ") : "—");
+
+/**
+ * The two parts of revenue when journal entries have changed it, else null. Pass an ASCII minus
+ * for PDFs: their built-in font has no "−".
+ */
+export function revenueSplit(d: PnlDetail, minus = "−"): [string, string] | null {
+  if (!d.revenue_adjustments) return null;
+  const sign = d.revenue_adjustments < 0 ? minus : "+";
+  return [`Invoiced ${kes(d.invoiced_revenue)}`, `adjustments ${sign}${kes(Math.abs(d.revenue_adjustments))}`];
+}
+
+export const profitRule = (d: PnlDetail) =>
+  `Profit = invoices before VAT minus approved bills${
+    d.adjustments.length > 0 ? ", including journal adjustments" : ""
+  }. Draft bills are shown as pending.`;
+
+/** Debit and credit totals across all adjustment lines. */
+export function adjustmentTotals(adjustments: PnlAdjustment[]) {
+  const lines = adjustments.flatMap((a) => a.lines);
+  const sum = (f: (l: (typeof lines)[number]) => number) =>
+    lines.reduce((s, l) => s + Math.round(f(l) * 100), 0) / 100;
+  return { debit: sum((l) => l.debit), credit: sum((l) => l.credit) };
+}
 
 // ---------- overview filtering and totals
 

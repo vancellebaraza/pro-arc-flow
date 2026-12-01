@@ -14,6 +14,7 @@ import {
   loadStatementData,
   periodText,
   statementCsv,
+  type StmtAdjustment,
   type StmtAllocation,
   type StmtInvoice,
 } from "@/lib/clientStatement";
@@ -29,7 +30,11 @@ export function ClientStatementDialog({
   onClose: () => void;
 }) {
   const today = useMemo(() => nairobiToday(), []);
-  const [data, setData] = useState<{ invoices: StmtInvoice[]; allocs: StmtAllocation[] } | null>(null);
+  const [data, setData] = useState<{
+    invoices: StmtInvoice[];
+    allocs: StmtAllocation[];
+    adjustments: StmtAdjustment[];
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -56,7 +61,8 @@ export function ClientStatementDialog({
   }, [client]);
 
   const stmt = useMemo(
-    () => (data ? buildStatement(data.invoices, data.allocs, { from, to }, today) : null),
+    () =>
+      data ? buildStatement(data.invoices, data.allocs, { from, to }, today, data.adjustments) : null,
     [data, from, to, today],
   );
   const slug = (client?.name ?? "client").replace(/[^\w]+/g, "-").toLowerCase();
@@ -191,7 +197,7 @@ export function ClientStatementDialog({
                   {stmt.rows.length === 0 && (
                     <tr>
                       <td colSpan={6} className="px-2 py-3 text-muted-foreground">
-                        No invoices or payments in this period.
+                        No invoices, payments or adjustments in this period.
                       </td>
                     </tr>
                   )}

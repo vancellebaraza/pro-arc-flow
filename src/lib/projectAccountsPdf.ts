@@ -4,7 +4,8 @@
 // proportions. Every figure is the one shown on screen.
 import type { CellHookData } from "jspdf-autotable";
 import { formatDay } from "./generalLedger";
-import { kes, lineTotals, marginText, statusText, type PnlLine } from "./projectPnl";
+import { kes, lineTotals, marginText, revenueSplit, statusText, type PnlLine } from "./projectPnl";
+import { adjustmentsPdfTable } from "./journalAdjustmentsPdf";
 import { stageText, sumMoney, type ProjectAccounts } from "./projectAccounts";
 import { loadLogo } from "./projectPnlPdf";
 
@@ -123,8 +124,9 @@ export async function buildProjectAccountsPdf(
   y += 6;
 
   // ---- figures: one row of seven boxes
-  const cards: { label: string; value: string; sub?: string; color?: RGB }[] = [
-    { label: "REVENUE", value: kes(d.revenue), sub: "before VAT" },
+  const split = revenueSplit(d, "-");
+  const cards: { label: string; value: string; sub?: string | string[]; color?: RGB }[] = [
+    { label: "REVENUE", value: kes(d.revenue), sub: split ?? "before VAT" },
     { label: "COSTS", value: kes(d.costs), sub: d.pending_costs > 0 ? `+ ${kes(d.pending_costs)} pending` : "approved bills" },
     { label: "PROFIT", value: kes(d.profit), sub: `Margin ${marginText(d.margin_pct)}`, color: d.profit < 0 ? RED : GREEN },
     { label: "RECEIVED", value: kes(d.received), sub: "from client" },
@@ -134,7 +136,7 @@ export async function buildProjectAccountsPdf(
   ];
   const GAP = 2.5;
   const cardW = (RIGHT - LEFT - GAP * (cards.length - 1)) / cards.length;
-  const CARD_H = 19;
+  const CARD_H = split ? 22 : 19;
   cards.forEach((c, i) => {
     const x = LEFT + i * (cardW + GAP);
     doc.setFillColor(...SOFT);
@@ -344,6 +346,10 @@ export async function buildProjectAccountsPdf(
     footSpan: 4,
     empty: "No payments made against these bills.",
   });
+
+  heading("Journal adjustments");
+  autoTable(doc, { ...tableBase, startY: y, ...adjustmentsPdfTable(d.adjustments) } as never);
+  y = finalY() + 8;
 
   // ---- sign-off lines, kept together on one page
   if (y + 22 > CONTENT_BOTTOM) {

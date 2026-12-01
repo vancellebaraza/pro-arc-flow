@@ -4,7 +4,15 @@
 // written as text. Every figure is the one shown on screen.
 import type * as ExcelJSNS from "exceljs";
 import { formatDay } from "./generalLedger";
-import { kes, lineTotals, marginText, statusText } from "./projectPnl";
+import {
+  adjustmentTotals,
+  kes,
+  lineTotals,
+  marginText,
+  profitRule,
+  revenueSplit,
+  statusText,
+} from "./projectPnl";
 import { stageText, sumMoney, type ProjectAccounts } from "./projectAccounts";
 import { loadLogo } from "./projectPnlPdf";
 
@@ -113,7 +121,7 @@ export function buildProjectAccountsWorkbook(
   styleHeader(head, 3, (c) => (c === 2 ? "right" : "left"));
 
   const summary: [string, number | string, string, "amount" | "profit" | "text"][] = [
-    ["Revenue", d.revenue, "Invoices before VAT", "amount"],
+    ["Revenue", d.revenue, revenueSplit(d)?.join(", ") ?? "Invoices before VAT", "amount"],
     ["Costs", d.costs, d.pending_costs > 0 ? `Approved bills (+ ${kes(d.pending_costs)} pending)` : "Approved bills", "amount"],
     ["Profit", d.profit, "Revenue minus costs", "profit"],
     ["Margin", d.margin_pct === null ? "—" : marginText(d.margin_pct), "Profit as % of revenue", "text"],
@@ -134,7 +142,7 @@ export function buildProjectAccountsWorkbook(
     r.getCell(2).alignment = { horizontal: "right" };
     for (let c = 1; c <= 3; c++) r.getCell(c).border = { bottom: hair };
   });
-  ws.getRow(6 + summary.length + 1).getCell(1).value = "Profit = invoices before VAT minus approved bills. Draft bills are shown as pending.";
+  ws.getRow(6 + summary.length + 1).getCell(1).value = profitRule(d);
   ws.getRow(6 + summary.length + 1).getCell(1).font = font({ italic: true, size: 8.5, color: { argb: GREY } });
 
   // ---------------------------------------------------------------- Quoted vs actual
@@ -230,6 +238,37 @@ export function buildProjectAccountsWorkbook(
     ],
     data.vendorPayments.map((p) => [ymdToDate(p.date), p.payee, p.method?.replace(/_/g, " ") ?? "", p.account, p.amount]),
     ["Subtotal", null, null, null, sumMoney(data.vendorPayments.map((p) => p.amount))],
+  );
+
+  // ---------------------------------------------------------------- Journal adjustments
+  const adj = adjustmentTotals(d.adjustments);
+  table(
+    wb,
+    "Journal adjustments",
+    [
+      { header: "Date", width: 14, kind: "date" },
+      { header: "Reference", width: 22 },
+      { header: "Description", width: 40 },
+      { header: "Invoice", width: 18 },
+      { header: "Account", width: 30 },
+      { header: "Memo", width: 28 },
+      { header: "Debit", width: 16, kind: "amount" },
+      { header: "Credit", width: 16, kind: "amount" },
+    ],
+    // One row per journal line, with the entry repeated so the sheet can be filtered.
+    d.adjustments.flatMap((a) =>
+      a.lines.map((l): Cell[] => [
+        ymdToDate(a.entry_date),
+        a.reference ?? "",
+        a.description,
+        a.invoice_number ?? "",
+        l.account,
+        l.memo ?? "",
+        l.debit || null,
+        l.credit || null,
+      ]),
+    ),
+    ["Total", null, null, null, null, null, adj.debit, adj.credit],
   );
 
   return wb;

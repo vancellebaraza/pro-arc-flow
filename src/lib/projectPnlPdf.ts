@@ -4,7 +4,17 @@
 // natural proportions. Every figure is the one the database returned.
 import type { CellHookData } from "jspdf-autotable";
 import { formatDay } from "./generalLedger";
-import { kes, lineTotals, marginText, statusText, type PnlDetail, type PnlLine } from "./projectPnl";
+import {
+  kes,
+  lineTotals,
+  marginText,
+  profitRule,
+  revenueSplit,
+  statusText,
+  type PnlDetail,
+  type PnlLine,
+} from "./projectPnl";
+import { adjustmentsPdfTable } from "./journalAdjustmentsPdf";
 
 const RED: [number, number, number] = [200, 32, 43];
 const INK: [number, number, number] = [26, 26, 26];
@@ -115,8 +125,9 @@ export async function buildProjectPnlPdf(
   y += 6;
 
   // ---- figures: one row of seven boxes
-  const cards: { label: string; value: string; sub?: string; color?: [number, number, number] }[] = [
-    { label: "REVENUE", value: kes(d.revenue), sub: "before VAT" },
+  const split = revenueSplit(d, "-");
+  const cards: { label: string; value: string; sub?: string | string[]; color?: [number, number, number] }[] = [
+    { label: "REVENUE", value: kes(d.revenue), sub: split ?? "before VAT" },
     { label: "COSTS", value: kes(d.costs), sub: d.pending_costs > 0 ? `+ ${kes(d.pending_costs)} pending` : "approved bills" },
     {
       label: "PROFIT",
@@ -131,7 +142,7 @@ export async function buildProjectPnlPdf(
   ];
   const GAP = 2.5;
   const cardW = (RIGHT - LEFT - GAP * (cards.length - 1)) / cards.length;
-  const CARD_H = 19;
+  const CARD_H = split ? 22 : 19;
   cards.forEach((c, i) => {
     const x = LEFT + i * (cardW + GAP);
     doc.setFillColor(...SOFT);
@@ -157,11 +168,7 @@ export async function buildProjectPnlPdf(
   doc.setFont("helvetica", "italic");
   doc.setFontSize(8);
   doc.setTextColor(...GREY);
-  doc.text(
-    "Profit = invoices before VAT minus approved bills. Draft bills are shown as pending.",
-    LEFT,
-    y,
-  );
+  doc.text(profitRule(d), LEFT, y);
   y += 7;
 
   // ---- tables
@@ -311,6 +318,11 @@ export async function buildProjectPnlPdf(
       if (h.section === "foot" && h.column.index >= 1) h.cell.styles.halign = "right";
     },
   } as never);
+  y = finalY() + 6;
+
+  y += 2;
+  heading("Journal adjustments");
+  autoTable(doc, { ...tableBase, startY: y, ...adjustmentsPdfTable(d.adjustments) } as never);
   y = finalY() + 6;
 
   // ---- sign-off lines, kept together on one page

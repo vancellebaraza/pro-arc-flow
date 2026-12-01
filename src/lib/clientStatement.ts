@@ -27,6 +27,17 @@ export interface StmtAllocation {
   reference: string | null;
 }
 
+/** A manual journal entry tied to an invoice, as far as it moves Accounts Receivable (1100). */
+export interface StmtAdjustment {
+  id: string;
+  invoice_id: string;
+  entry_date: string;
+  reference: string | null;
+  description: string;
+  /** Net on 1100: positive = debit (charge), negative = credit (payment side). */
+  amount: number;
+}
+
 export interface StmtRow {
   kind: "charge" | "payment";
   date: string;
@@ -93,6 +104,7 @@ export function buildStatement(
   allocs: StmtAllocation[],
   range: { from: string; to: string },
   today: string,
+  adjustments: StmtAdjustment[] = [],
 ): Statement {
   const asAt = range.to || today;
   const invNo = new Map(invoices.map((i) => [i.id, i.invoice_number]));
@@ -144,10 +156,27 @@ export function buildStatement(
       payment: 0,
       chargeC: 0,
       paymentC: p.cents,
+      order: 2,
+    });
+  }
+  for (const a of adjustments) {
+    const cents = c(a.amount);
+    if (cents === 0) continue;
+    // A reversal's reference is an internal id, so it gets a short number like an unreferenced one.
+    const ref = a.reference?.startsWith("REV:") ? "" : a.reference?.trim();
+    raw.push({
+      kind: cents > 0 ? "charge" : "payment",
+      date: a.entry_date,
+      txn: ref || `JNL-${a.id.slice(0, 6).toUpperCase()}`,
+      details: `Adjustment – ${a.description}`,
+      charge: 0,
+      payment: 0,
+      chargeC: Math.max(cents, 0),
+      paymentC: Math.max(-cents, 0),
       order: 1,
     });
   }
-  // Oldest first; on the same day charges come before payments.
+  // Oldest first; on the same day: invoices, then adjustments, then payments.
   raw.sort((a, b) => a.date.localeCompare(b.date) || a.order - b.order || a.txn.localeCompare(b.txn));
 
   let openingC = 0;
@@ -182,10 +211,16 @@ export function buildStatement(
     paidByInvoice.set(a.invoice_id, (paidByInvoice.get(a.invoice_id) ?? 0) + c(a.amount_applied));
     if (!lastPayment || a.received_date > lastPayment) lastPayment = a.received_date;
   }
+  const adjByInvoice = new Map<string, number>();
+  for (const a of adjustments) {
+    if (a.entry_date > asAt) continue;
+    adjByInvoice.set(a.invoice_id, (adjByInvoice.get(a.invoice_id) ?? 0) + c(a.amount));
+  }
   const buckets = [0, 0, 0, 0];
   for (const i of invoices) {
     if (i.issue_date > asAt) continue;
-    const unpaid = c(i.total) - (paidByInvoice.get(i.id) ?? 0);
+    const unpaid =
+      c(i.total) + (adjByInvoice.get(i.id) ?? 0) - (paidByInvoice.get(i.id) ?? 0);
     if (unpaid <= 0) continue;
     const late = dayNumber(asAt) - dayNumber(i.due_date ?? i.issue_date);
     buckets[late <= 30 ? 0 : late <= 60 ? 1 : late <= 90 ? 2 : 3] += unpaid;
@@ -216,7 +251,7 @@ export function buildStatement(
 /** Everything the statement needs for one client. Draft and void invoices are not charges. */
 export async function loadStatementData(
   clientId: string,
-): Promise<{ invoices: StmtInvoice[]; allocs: StmtAllocation[] }> {
+): Promise<{ invoices: StmtInvoice[]; allocs: StmtAllocation[]; adjustments: StmtAdjustment[] }> {
   const { data, error } = await supabase
     .from("invoices")
     .select("id,invoice_number,issue_date,due_date,total,project_title,job_number,status")
@@ -252,7 +287,35 @@ export async function loadStatementData(
       reference: p.reference,
     };
   });
-  return { invoices, allocs };
+  const entries = await inChunks<{
+    id: string;
+    invoice_id: string;
+    entry_date: string;
+    reference: string | null;
+    description: string;
+    journal_lines: { debit: number | string; credit: number | string }[];
+  }>(
+    invoices.map((i) => i.id),
+    (ids) =>
+      supabase
+        .from("journal_entries")
+        .select(
+          "id,invoice_id,entry_date,reference,description,journal_lines!inner(debit,credit,accounts!inner(code))",
+        )
+        .eq("source_type", "manual")
+        .eq("journal_lines.accounts.code", "1100")
+        .in("invoice_id", ids) as never,
+  );
+  const adjustments: StmtAdjustment[] = entries.map((e) => ({
+    id: e.id,
+    invoice_id: e.invoice_id,
+    entry_date: e.entry_date,
+    reference: e.reference,
+    description: e.description,
+    amount:
+      e.journal_lines.reduce((s, l) => s + c(Number(l.debit) || 0) - c(Number(l.credit) || 0), 0) / 100,
+  }));
+  return { invoices, allocs, adjustments };
 }
 
 export function statementCsv(s: Statement): string {
