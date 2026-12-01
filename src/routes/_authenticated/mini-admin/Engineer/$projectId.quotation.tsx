@@ -10,7 +10,13 @@ import { SERVICES, BANK_DETAILS } from "@/lib/services";
 import { toast } from "sonner";
 import { errorMessage } from "@/lib/errorMessage";
 import { saveQuotationItems, withLineIds } from "@/lib/quotationItems";
-import { ArrowLeft, Plus, Trash2, Save, FileDown, Send } from "lucide-react";
+import { ArrowLeft, Save, FileDown, Send } from "lucide-react";
+import {
+  newQuotationLine,
+  QuotationLinesEditor,
+  QuotationTotalsBar,
+  type QuotationLine,
+} from "@/components/QuotationLinesEditor";
 import { getUserCached } from "@/lib/auth-cache";
 import RejectedNotice from "@/components/RejectedNotice";
 import { isRejectedProject, ON_HOLD_NOTICE } from "@/lib/projectState";
@@ -20,16 +26,7 @@ export const Route = createFileRoute("/_authenticated/mini-admin/Engineer/$proje
   component: QuotationPage,
 });
 
-interface Item {
-  id?: string;
-  type: "item" | "subtitle";
-  description: string;
-  unit: string;
-  qty: number;
-  unit_cost: number;
-  amount: number;
-  actual_cost?: number | null;
-}
+type Item = QuotationLine;
 
 type QuotationStatus = "draft" | "pending_engineer" | "sent_to_client";
 
@@ -48,9 +45,9 @@ function QuotationPage() {
   const [forText, setForText] = useState("");
   const [authorisedBy, setAuthorisedBy] = useState("");
   const [notes, setNotes] = useState("");
-  const [items, setItems] = useState<Item[]>([
-    { type: "subtitle", description: "Subtitle", unit: "", qty: 0, unit_cost: 0, amount: 0 },
-    { type: "item", description: "", unit: "pcs", qty: 1, unit_cost: 0, amount: 0 },
+  const [items, setItems] = useState<Item[]>(() => [
+    newQuotationLine("subtitle", "Subtitle"),
+    newQuotationLine("item"),
   ]);
   const [labour, setLabour] = useState(0);
   const [status, setStatus] = useState<string>("draft");
@@ -145,24 +142,6 @@ function QuotationPage() {
   useEffect(() => {
     load();
   }, [load]);
-
-  function update(i: number, patch: Partial<Item>) {
-    setItems((arr) =>
-      arr.map((it, idx) => {
-        if (idx !== i) return it;
-        const next = { ...it, ...patch };
-        if (next.type === "subtitle") {
-          next.qty = 0;
-          next.unit = "";
-          next.unit_cost = 0;
-          next.amount = 0;
-          return next;
-        }
-        next.amount = Number(next.qty) * Number(next.unit_cost) || 0;
-        return next;
-      }),
-    );
-  }
 
   const subtotal = items.reduce((sum, item) => {
     if (item.type === "subtitle") return sum;
@@ -358,138 +337,7 @@ function QuotationPage() {
         </div>
       </section>
 
-      <section className="mt-5">
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-xl font-bold">Line Items</h2>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() =>
-              setItems((a) => [
-                ...a,
-                { type: "item", description: "", unit: "pcs", qty: 1, unit_cost: 0, amount: 0 },
-              ])
-            }
-          >
-            <Plus className="h-4 w-4 mr-1" />
-            Add row
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() =>
-              setItems((a) => [
-                ...a,
-                {
-                  type: "subtitle",
-                  description: "",
-                  unit: "",
-                  qty: 0,
-                  unit_cost: 0,
-                  amount: 0,
-                },
-              ])
-            }
-          >
-            <Plus className="h-4 w-4 mr-1" />
-            Add Subtitle
-          </Button>
-        </div>
-        <div className="mt-3 overflow-x-auto rounded-lg border">
-          <table className="w-full text-sm">
-            <thead className="bg-surface text-left">
-              <tr>
-                <th className="p-2">Description / Detail</th>
-                <th className="p-2 w-20">Unit</th>
-                <th className="p-2 w-20 text-right">Quantity</th>
-                <th className="p-2 w-28 text-right">Unit Cost</th>
-                <th className="p-2 w-28 text-right">Amount (KES)</th>
-                <th className="w-10"></th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((it, i) => {
-                if (it.type === "subtitle") {
-                  return (
-                    <tr key={i} className="bg-gray-100">
-                      <td colSpan={6} className="p-2">
-                        <div className="flex items-center gap-2">
-                          <Input
-                            value={it.description}
-                            placeholder="Subtitle"
-                            onChange={(e) =>
-                              update(i, {
-                                description: e.target.value,
-                              })
-                            }
-                            className="font-bold flex-1"
-                          />
-
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => setItems((a) => a.filter((_, j) => j !== i))}
-                          >
-                            <Trash2 className="h-4 w-4 text-black-500" />
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                }
-
-                return (
-                  <tr key={i} className="border-t">
-                    <td className="p-1">
-                      <Input
-                        value={it.description}
-                        onChange={(e) => update(i, { description: e.target.value })}
-                        placeholder="Item"
-                      />
-                    </td>
-                    <td className="p-1">
-                      <Input
-                        value={it.unit}
-                        onChange={(e) => update(i, { unit: e.target.value })}
-                        placeholder="pcs / m / hr"
-                      />
-                    </td>
-                    <td className="p-1">
-                      <Input
-                        type="number"
-                        value={it.qty}
-                        onChange={(e) => update(i, { qty: Number(e.target.value) })}
-                        className="text-right"
-                      />
-                    </td>
-                    <td className="p-1">
-                      <Input
-                        type="number"
-                        step="0.01"
-                        value={it.unit_cost}
-                        onChange={(e) => update(i, { unit_cost: Number(e.target.value) })}
-                        className="text-right"
-                      />
-                    </td>
-                    <td className="p-2 text-right tabular-nums">{it.amount.toFixed(2)}</td>
-                    <td className="p-1">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => setItems((a) => a.filter((_, j) => j !== i))}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
+      <QuotationLinesEditor items={items} setItems={setItems} />
 
       <section className="mt-5 grid md:grid-cols-2 gap-4">
         <div>
@@ -625,6 +473,14 @@ function QuotationPage() {
           Send to client
         </Button>
       </div>
+
+      <QuotationTotalsBar
+        subtotal={subtotal}
+        labour={labourAmount}
+        vatRate={vatRate}
+        vatAmount={vatAmount}
+        grandTotal={grandTotal}
+      />
     </div>
   );
 }
