@@ -364,6 +364,22 @@
     }
   }
 
+  /* Quotation row menu and gallery edit dialog (animate skill: strong ease-out both ways,
+     opacity and scale from 0.96, menu faster than dialog, exit faster than enter). The
+     reduced-motion rule above switches these off through .pop-menu / .pop-dialog. */
+  .pop-menu.row-menu[data-state="open"] {
+    animation: pop-in 150ms cubic-bezier(0.23, 1, 0.32, 1) both;
+  }
+  .pop-menu.row-menu[data-state="closed"] {
+    animation: pop-out 100ms cubic-bezier(0.23, 1, 0.32, 1) both;
+  }
+  .pop-dialog.edit-dialog[data-state="open"] {
+    animation: pop-in 250ms cubic-bezier(0.23, 1, 0.32, 1) both;
+  }
+  .pop-dialog.edit-dialog[data-state="closed"] {
+    animation: pop-out 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
+  }
+
   .tabular {
     font-variant-numeric: tabular-nums;
   }
