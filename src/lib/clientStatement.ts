@@ -293,17 +293,18 @@ export async function loadStatementData(
     entry_date: string;
     reference: string | null;
     description: string;
-    journal_lines: { debit: number | string; credit: number | string }[];
+    journal_lines: {
+      debit: number | string;
+      credit: number | string;
+      accounts: { code: string } | null;
+    }[];
   }>(
     invoices.map((i) => i.id),
     (ids) =>
       supabase
         .from("journal_entries")
-        .select(
-          "id,invoice_id,entry_date,reference,description,journal_lines!inner(debit,credit,accounts!inner(code))",
-        )
+        .select("id,invoice_id,entry_date,reference,description,journal_lines(debit,credit,accounts(code))")
         .eq("source_type", "manual")
-        .eq("journal_lines.accounts.code", "1100")
         .in("invoice_id", ids) as never,
   );
   const adjustments: StmtAdjustment[] = entries.map((e) => ({
@@ -312,8 +313,12 @@ export async function loadStatementData(
     entry_date: e.entry_date,
     reference: e.reference,
     description: e.description,
-    amount:
-      e.journal_lines.reduce((s, l) => s + c(Number(l.debit) || 0) - c(Number(l.credit) || 0), 0) / 100,
+    // Only Accounts Receivable lines count; an entry without one nets to zero and shows no row.
+    amount: k(
+      e.journal_lines
+        .filter((l) => l.accounts?.code === "1100")
+        .reduce((s, l) => s + c(Number(l.debit) || 0) - c(Number(l.credit) || 0), 0),
+    ),
   }));
   return { invoices, allocs, adjustments };
 }
