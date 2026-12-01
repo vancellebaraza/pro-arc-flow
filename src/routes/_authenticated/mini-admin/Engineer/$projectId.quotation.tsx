@@ -9,6 +9,7 @@ import { generateQuotationPdf } from "@/lib/pdf";
 import { SERVICES, BANK_DETAILS } from "@/lib/services";
 import { toast } from "sonner";
 import { errorMessage } from "@/lib/errorMessage";
+import { saveQuotationItems, withLineIds } from "@/lib/quotationItems";
 import { ArrowLeft, Plus, Trash2, Save, FileDown, Send } from "lucide-react";
 import { getUserCached } from "@/lib/auth-cache";
 import RejectedNotice from "@/components/RejectedNotice";
@@ -54,6 +55,8 @@ function QuotationPage() {
   const [labour, setLabour] = useState(0);
   const [status, setStatus] = useState<string>("draft");
   const [saving, setSaving] = useState(false);
+  // Saving with lines that never loaded would delete the stored ones.
+  const [itemsLoadFailed, setItemsLoadFailed] = useState(false);
   const [projectStatus, setProjectStatus] = useState<string | null>(null);
   const [projectOnHold, setProjectOnHold] = useState(false);
   const [projectHoldReason, setProjectHoldReason] = useState<string | null>(null);
@@ -104,11 +107,13 @@ function QuotationPage() {
       setForText(meta.for_text ?? "");
       setAuthorisedBy(meta.authorised_by ?? "");
       if (meta.date) setDate(meta.date);
-      const { data: it } = await supabase
+      const { data: it, error: itemsError } = await supabase
         .from("quotation_items")
         .select("*")
         .eq("quotation_id", q.id)
         .order("sort_order");
+      setItemsLoadFailed(!!itemsError);
+      if (itemsError) toast.error("Could not load the quotation lines. Reload before saving.");
       const rows = (it ?? []) as Array<{
         id: string;
         type?: "item" | "subtitle";
@@ -182,6 +187,10 @@ function QuotationPage() {
       toast.error("This project was rejected and is closed.");
       return;
     }
+    if (itemsLoadFailed) {
+      toast.error("Could not load the quotation lines. Reload before saving.");
+      return;
+    }
     setSaving(true);
     try {
       const { data: u } = await getUserCached();
@@ -206,8 +215,12 @@ function QuotationPage() {
         meta,
         status: (newStatus ?? status) as "draft",
       };
+      const lines = withLineIds(items);
+      setItems(lines);
       let qid = quoteId;
       if (qid) {
+        // Lines first: if a removal is refused, the quotation totals stay as they were.
+        await saveQuotationItems(qid, lines);
         const { error } = await supabase.from("quotations").update(payload).eq("id", qid);
         if (error) throw error;
       } else {
@@ -217,24 +230,9 @@ function QuotationPage() {
           .select("id")
           .single();
         if (error) throw error;
-        qid = data.id;
+        qid = data.id as string;
         setQuoteId(qid);
-      }
-      await supabase.from("quotation_items").delete().eq("quotation_id", qid);
-      if (items.length) {
-        const rows = items.map((it, idx) => ({
-          quotation_id: qid!,
-          type: it.type,
-          description: it.description,
-          unit: it.unit || null,
-          qty: it.qty,
-          unit_cost: it.unit_cost,
-          amount: it.amount,
-          actual_cost: it.actual_cost ?? null,
-          sort_order: idx,
-        }));
-        const { error } = await supabase.from("quotation_items").insert(rows);
-        if (error) throw error;
+        await saveQuotationItems(qid, lines);
       }
       const prevStatus = status;
       if (newStatus) setStatus(newStatus);
