@@ -370,7 +370,7 @@ export function QuotationTotalsBar({
   ];
 
   return (
-    <div className="sticky bottom-0 z-20 mt-5 flex flex-wrap items-center justify-end gap-x-6 gap-y-1 rounded-2xl border bg-card px-4 py-3 text-sm shadow-[var(--shadow-pop)]">
+    <div className="sticky bottom-0 z-20 mt-5 flex flex-wrap items-center justify-end gap-x-6 gap-y-1 rounded-2xl border bg-card py-3 pl-4 pr-20 text-sm shadow-[var(--shadow-pop)]">
       {parts.map(([name, value]) => (
         <span key={name} className="text-muted-foreground">
           {name} <strong className="tabular-nums text-foreground">{money(value)}</strong>
