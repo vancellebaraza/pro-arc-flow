@@ -90,6 +90,10 @@ function ImageCluster({
   );
 }
 
+// Before / problem in the site's red, after / solution in a green that reads on light and dark cards.
+const BEFORE_TEXT = "text-brand";
+const AFTER_TEXT = "text-green-700 dark:text-green-400";
+
 function SidePanel({
   side,
   heading,
@@ -117,12 +121,18 @@ function SidePanel({
         <>
           <p
             className={`text-[11px] font-semibold uppercase tracking-[0.25em] ${
-              isBefore ? "text-muted-foreground" : "text-primary"
+              isBefore ? BEFORE_TEXT : AFTER_TEXT
             }`}
           >
             {isBefore ? "The problem" : "The solution"}
           </p>
-          <h3 className="mt-1 text-lg font-semibold tracking-tight md:text-xl">{heading}</h3>
+          <h3
+            className={`mt-1 text-lg font-semibold tracking-tight md:text-xl ${
+              isBefore ? BEFORE_TEXT : AFTER_TEXT
+            }`}
+          >
+            {heading}
+          </h3>
         </>
       )}
 
@@ -340,7 +350,7 @@ export default function GalleryShowcase() {
                     className={`-translate-x-[40vw] opacity-0 transition-all duration-1000 ${EASE} group-data-[revealed=true]:translate-x-0 group-data-[revealed=true]:opacity-100`}
                   >
                     <div className="relative">
-                      <span className="absolute left-3 top-3 z-10 rounded-full bg-foreground px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-background">
+                      <span className="absolute left-3 top-3 z-10 rounded-full bg-brand px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-brand-foreground">
                         Before
                       </span>
                       <ImageCluster
@@ -363,7 +373,7 @@ export default function GalleryShowcase() {
                     className={`translate-x-[40vw] opacity-0 transition-all duration-1000 delay-150 ${EASE} group-data-[revealed=true]:translate-x-0 group-data-[revealed=true]:opacity-100`}
                   >
                     <div className="relative">
-                      <span className="absolute left-3 top-3 z-10 rounded-full bg-primary px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-primary-foreground">
+                      <span className="absolute left-3 top-3 z-10 rounded-full bg-green-700 px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-white">
                         After
                       </span>
                       <ImageCluster
