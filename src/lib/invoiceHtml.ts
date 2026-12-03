@@ -23,6 +23,7 @@ export interface PrintableInvoice {
   job_number?: string | null;
   project_title?: string | null;
   site_location?: string | null;
+  quotation_id?: string | null;
 }
 
 export interface PrintableLine {
@@ -33,6 +34,61 @@ export interface PrintableLine {
   amount: number | string | null;
 }
 
+export interface DisplayLine {
+  kind: "item" | "heading";
+  description: string;
+  unit: string;
+  qty: string;
+  unit_cost: number;
+  amount: number;
+}
+
+const num = (v: unknown) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+const isLabour = (l: PrintableLine) => (l.description ?? "").trim().toLowerCase() === "labour";
+/** Quotation sub-headings ("Plumbing Works") are copied over as lines with nothing to charge. */
+const isHeading = (l: PrintableLine) =>
+  (l.description ?? "").trim() !== "" && num(l.qty) === 0 && num(l.amount) === 0 && num(l.unit_cost) === 0;
+
+/**
+ * The rows the invoice shows, laid out like the quotation: sub-headings as heading rows and Labour
+ * last, just above the subtotal. Older invoices carry no Labour line, so when the quotation had
+ * labour and the lines fall short of the subtotal, a Labour row is added from quotations.labour.
+ */
+export function invoiceDisplayLines(
+  lines: PrintableLine[],
+  quotationLabour = 0,
+  subtotal?: number | null,
+): DisplayLine[] {
+  const toItem = (l: PrintableLine): DisplayLine => ({
+    kind: "item",
+    description: String(l.description ?? ""),
+    unit: String(l.unit ?? ""),
+    qty: String(l.qty ?? ""),
+    unit_cost: num(l.unit_cost),
+    amount: num(l.amount),
+  });
+  const labourLines = lines.filter(isLabour);
+  const rows: DisplayLine[] = lines
+    .filter((l) => !isLabour(l))
+    .map((l) =>
+      isHeading(l)
+        ? { kind: "heading", description: String(l.description).trim(), unit: "", qty: "", unit_cost: 0, amount: 0 }
+        : toItem(l),
+    );
+  rows.push(...labourLines.map(toItem));
+
+  const labour = num(quotationLabour);
+  const sum = rows.reduce((s, r) => s + r.amount, 0);
+  const short = subtotal == null || sum < num(subtotal) - 0.005;
+  if (labourLines.length === 0 && labour > 0 && short) {
+    rows.push({ kind: "item", description: "Labour", unit: "", qty: "1", unit_cost: labour, amount: labour });
+  }
+  return rows;
+}
+
 /** Three signing columns. Blank by design: nothing is filled in from data. */
 export function signatureBlockHtml(): string {
   const col = (title: string) =>
@@ -41,12 +97,20 @@ export function signatureBlockHtml(): string {
   return `<div class="sigs">${col("Signed by")}${col("Reviewed by")}${col("Approved by")}</div>`;
 }
 
-export function buildInvoiceHtml(inv: PrintableInvoice, lines: PrintableLine[]): string {
-  const rows = lines
-    .map(
-      (l, i) =>
-        `<tr${i === lines.length - 1 ? ' class="lastitem"' : ""}><td>${esc(l.description)}</td><td>${esc(l.unit)}</td><td class="r">${esc(l.qty)}</td><td class="r">${Number(l.unit_cost).toFixed(2)}</td><td class="r">${Number(l.amount).toFixed(2)}</td></tr>`,
-    )
+export function buildInvoiceHtml(
+  inv: PrintableInvoice,
+  lines: PrintableLine[],
+  quotationLabour = 0,
+): string {
+  const shown = invoiceDisplayLines(lines, quotationLabour, inv.subtotal);
+  const rows = shown
+    .map((l, i) => {
+      const last = i === shown.length - 1 ? " lastitem" : "";
+      if (l.kind === "heading") {
+        return `<tr class="heading${last}"><td colspan="5">${esc(l.description)}</td></tr>`;
+      }
+      return `<tr${last ? ` class="${last.trim()}"` : ""}><td>${esc(l.description)}</td><td>${esc(l.unit)}</td><td class="r">${esc(l.qty)}</td><td class="r">${l.unit_cost.toFixed(2)}</td><td class="r">${l.amount.toFixed(2)}</td></tr>`;
+    })
     .join("");
   const totalRow = (label: string, v: number) =>
     `<tr class="tot"><td colspan="4" class="r">${label}</td><td class="r">${v.toFixed(2)}</td></tr>`;
@@ -61,6 +125,8 @@ export function buildInvoiceHtml(inv: PrintableInvoice, lines: PrintableLine[]):
 <style>body{font-family:system-ui,sans-serif;margin:32px;color:#111}h1{margin:0 0 4px}table{width:100%;border-collapse:collapse;margin-top:20px}
 th,td{border-bottom:1px solid #ddd;padding:8px;text-align:left;font-size:14px}.r{text-align:right}.tot td{font-weight:600;border-bottom:none}
 .muted{color:#666;font-size:14px}
+tr.heading td{font-weight:700;text-align:center;background:#f5f5f5}
+tr.heading{break-after:avoid;page-break-after:avoid}
 thead{display:table-header-group}tr{break-inside:avoid;page-break-inside:avoid}
 tr.lastitem,tr.tot{break-after:avoid;page-break-after:avoid}
 tr.signrow td{border-bottom:none;padding:36px 0 0}
