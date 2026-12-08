@@ -113,7 +113,17 @@ async function fetchWithRetry(url: string, retries = 2, timeoutMs = 15000): Prom
   throw new Error("unreachable");
 }
 
-function compressImageDataUrl(dataUrl: string, maxDim = 1200, quality = 0.82): Promise<string> {
+interface CompressedImage {
+  data: string;
+  width: number;
+  height: number;
+}
+
+function compressImageDataUrl(
+  dataUrl: string,
+  maxDim = 1200,
+  quality = 0.82,
+): Promise<CompressedImage> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
@@ -128,16 +138,23 @@ function compressImageDataUrl(dataUrl: string, maxDim = 1200, quality = 0.82): P
       canvas.height = height;
       const ctx = canvas.getContext("2d");
       if (!ctx) return reject(new Error("no canvas context"));
+      // JPEG has no alpha: paint white first so transparent PNGs don't turn black.
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, width, height);
       ctx.drawImage(img, 0, 0, width, height);
-      resolve(canvas.toDataURL("image/jpeg", quality));
+      resolve({ data: canvas.toDataURL("image/jpeg", quality), width, height });
     };
     img.onerror = () => reject(new Error("image decode failed"));
     img.src = dataUrl;
   });
 }
 
-async function urlToCompressedDataUrl(url?: string): Promise<{ data: string; error?: string }> {
-  if (!url) return { data: "" };
+async function urlToCompressedDataUrl(
+  url?: string,
+  maxDim?: number,
+  quality?: number,
+): Promise<{ data: string; width: number; height: number; error?: string }> {
+  if (!url) return { data: "", width: 0, height: 0 };
   try {
     let raw: string;
     if (url.startsWith("data:image/")) {
@@ -151,12 +168,11 @@ async function urlToCompressedDataUrl(url?: string): Promise<{ data: string; err
       const blob = await res.blob();
       raw = await blobToDataUrl(blob);
     }
-    const compressed = await compressImageDataUrl(raw);
-    return { data: compressed };
+    return await compressImageDataUrl(raw, maxDim, quality);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error("Image failed:", url, msg);
-    return { data: "", error: msg };
+    return { data: "", width: 0, height: 0, error: msg };
   }
 }
 
@@ -382,12 +398,214 @@ export interface InspectionPdfInput {
   inspectorName: string;
   technician: string;
   checklist: Array<{ item: string; remark?: string; pass: boolean }>;
-  photoEvidence: Array<{ before?: string; during?: string; after?: string; note?: string }>;
+  photoEvidence: InspectionPhotoRow[];
+  /** Show the "During" section. Defaults to true only when at least one During photo exists. */
+  includeDuring?: boolean;
   signatures: {
     client_name?: string;
     inspector_name?: string;
     technician_name?: string;
   };
+}
+
+export interface InspectionPhotoRow {
+  before?: string;
+  during?: string;
+  after?: string;
+  note?: string;
+}
+
+type PhotoStageKey = "before" | "during" | "after";
+
+const INSPECTION_PHOTO_STAGES: Array<{
+  key: PhotoStageKey;
+  label: string;
+  color: [number, number, number];
+}> = [
+  { key: "before", label: "Before", color: BRAND },
+  { key: "during", label: "During", color: [217, 119, 6] },
+  { key: "after", label: "After", color: [22, 138, 70] },
+];
+
+export function hasDuringPhotos(rows: InspectionPhotoRow[]) {
+  return rows.some((r) => !!r.during);
+}
+
+interface PlacedPhoto {
+  data: string;
+  width: number;
+  height: number;
+  failed: boolean;
+  caption?: string;
+  label: string;
+}
+
+// Photo grid geometry (mm, A4 portrait): 2 per row, 14mm side margins.
+const PHOTO_MARGIN_X = 14;
+const PHOTO_GAP = 6;
+const PHOTO_MAX_H = 100;
+const PHOTO_BAR_H = 8;
+const PHOTO_CAPTION_LINE = 3.8;
+
+async function drawPhotoEvidence(
+  doc: jsPDF,
+  rows: InspectionPhotoRow[],
+  stages: typeof INSPECTION_PHOTO_STAGES,
+  startY: number,
+): Promise<number> {
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const bottom = pageH - 15;
+  const cellW = (pageW - PHOTO_MARGIN_X * 2 - PHOTO_GAP) / 2;
+  const failedImages: string[] = [];
+
+  // Flatten rows into one photo list per stage. A row's note goes under its first shown photo.
+  const jobs: Array<{ stage: number; url: string; caption?: string; label: string }> = [];
+  rows.forEach((row, ri) => {
+    let noteUsed = !row.note;
+    stages.forEach((st, si) => {
+      const url = row[st.key];
+      if (!url) return;
+      jobs.push({
+        stage: si,
+        url,
+        caption: noteUsed ? undefined : row.note,
+        label: `${st.label} #${ri + 1}`,
+      });
+      noteUsed = true;
+    });
+  });
+  const loaded = await mapWithConcurrency(jobs, 6, async (j) => {
+    const img = await urlToCompressedDataUrl(j.url, 1600, 0.8);
+    if (img.error) failedImages.push(j.label);
+    return { ...j, ...img };
+  });
+  const perStage: PlacedPhoto[][] = stages.map(() => []);
+  for (const l of loaded) {
+    perStage[l.stage].push({
+      data: l.data,
+      width: l.width,
+      height: l.height,
+      failed: !!l.error,
+      caption: l.caption,
+      label: l.label,
+    });
+  }
+
+  let y = startY;
+  doc.setFontSize(11);
+  doc.setTextColor(20);
+  doc.setFont("helvetica", "bold");
+  if (y + 14 > bottom) {
+    doc.addPage();
+    y = 20;
+  }
+  doc.text("Photo Evidence", PHOTO_MARGIN_X, y);
+  doc.setFont("helvetica", "normal");
+  y += 4;
+
+  const drawBar = (label: string, color: [number, number, number]) => {
+    doc.setFillColor(color[0], color[1], color[2]);
+    doc.rect(PHOTO_MARGIN_X, y, pageW - PHOTO_MARGIN_X * 2, PHOTO_BAR_H, "F");
+    doc.setFontSize(10);
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(255, 255, 255);
+    doc.text(label, PHOTO_MARGIN_X + 3, y + 5.4);
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(20);
+    y += PHOTO_BAR_H + 4;
+  };
+
+  // Fit each photo inside its cell: never stretched or cropped.
+  const measure = (p: PlacedPhoto) => {
+    let w = cellW;
+    let h = 40;
+    if (!p.failed && p.width > 0 && p.height > 0) {
+      const scale = Math.min(cellW / p.width, PHOTO_MAX_H / p.height);
+      w = p.width * scale;
+      h = p.height * scale;
+    }
+    doc.setFontSize(8);
+    const lines = p.caption ? (doc.splitTextToSize(p.caption, cellW) as string[]) : [];
+    return { w, h, lines, total: h + (lines.length ? lines.length * PHOTO_CAPTION_LINE + 2 : 0) };
+  };
+
+  for (let si = 0; si < stages.length; si++) {
+    const st = stages[si];
+    const photos = perStage[si];
+    const sizes = photos.map(measure);
+    // keep the bar together with at least its first row
+    const firstRowH = Math.max(0, ...sizes.slice(0, 2).map((m) => m.total));
+    if (y + PHOTO_BAR_H + 4 + (firstRowH || 10) > bottom) {
+      doc.addPage();
+      y = 20;
+    } else if (si > 0) {
+      y += 3;
+    }
+    drawBar(st.label, st.color);
+
+    if (!photos.length) {
+      doc.setFontSize(9);
+      doc.setTextColor(120);
+      doc.text(`No ${st.label.toLowerCase()} photos`, PHOTO_MARGIN_X + 2, y + 3);
+      doc.setTextColor(20);
+      y += 10;
+      continue;
+    }
+
+    for (let i = 0; i < photos.length; i += 2) {
+      const rowSizes = sizes.slice(i, i + 2);
+      const rowH = Math.max(...rowSizes.map((m) => m.total));
+      if (y + rowH > bottom) {
+        doc.addPage();
+        y = 20;
+        drawBar(`${st.label} (continued)`, st.color);
+      }
+      rowSizes.forEach((m, c) => {
+        const p = photos[i + c];
+        const cellX = PHOTO_MARGIN_X + c * (cellW + PHOTO_GAP);
+        const x = cellX + (cellW - m.w) / 2;
+        if (p.failed || !p.data) {
+          doc.setDrawColor(200);
+          doc.setFillColor(245, 245, 245);
+          doc.rect(cellX, y, cellW, m.h, "FD");
+          doc.setFontSize(8);
+          doc.setTextColor(150);
+          doc.text("Image unavailable", cellX + cellW / 2, y + m.h / 2, { align: "center" });
+          doc.setTextColor(20);
+        } else {
+          try {
+            doc.addImage(p.data, "JPEG", x, y, m.w, m.h);
+          } catch (err) {
+            console.error("Failed to draw image:", err);
+            failedImages.push(`${p.label} - render error`);
+          }
+        }
+        if (m.lines.length) {
+          doc.setFontSize(8);
+          doc.setTextColor(60);
+          doc.text(m.lines, cellX, y + m.h + 4);
+          doc.setTextColor(20);
+        }
+      });
+      y += rowH + 5;
+    }
+  }
+
+  if (failedImages.length) {
+    doc.setFontSize(8);
+    doc.setTextColor(200, 0, 0);
+    const msg = `Note: ${failedImages.length} image(s) could not be embedded: ${failedImages.join(", ")}`;
+    const lines = doc.splitTextToSize(msg, pageW - PHOTO_MARGIN_X * 2) as string[];
+    if (y + lines.length * 4 > bottom) {
+      doc.addPage();
+      y = 20;
+    }
+    doc.text(lines, PHOTO_MARGIN_X, y);
+    doc.setTextColor(20);
+    y += lines.length * 4 + 4;
+  }
+  return y;
 }
 
 export async function generateInspectionPdf(doc: jsPDF, input: InspectionPdfInput) {
@@ -453,71 +671,11 @@ export async function generateInspectionPdf(doc: jsPDF, input: InspectionPdfInpu
   });
 
   let fy = getY(doc) + 6;
+  const stages = INSPECTION_PHOTO_STAGES.filter(
+    (st) => st.key !== "during" || (input.includeDuring ?? hasDuringPhotos(input.photoEvidence)),
+  );
   if (input.photoEvidence.length) {
-    doc.setFontSize(11);
-    doc.text("Photo Evidence", 14, fy);
-    fy += 4;
-
-    const failedImages: string[] = [];
-
-    const photosData = await mapWithConcurrency(input.photoEvidence, 6, async (p, idx) => {
-      const [before, during, after] = await Promise.all([
-        urlToCompressedDataUrl(p.before),
-        urlToCompressedDataUrl(p.during),
-        urlToCompressedDataUrl(p.after),
-      ]);
-      if (p.before && before.error) failedImages.push(`Row ${idx + 1} (before)`);
-      if (p.during && during.error) failedImages.push(`Row ${idx + 1} (during)`);
-      if (p.after && after.error) failedImages.push(`Row ${idx + 1} (after)`);
-      return { before: before.data, during: during.data, after: after.data };
-    });
-
-    autoTable(doc, {
-      startY: fy,
-      head: [["Before", "During", "After"]],
-      body: photosData.map(() => ["", "", ""]),
-      styles: { fontSize: 9, halign: "center", valign: "middle", minCellHeight: 45 },
-      headStyles: { fillColor: BRAND, textColor: 255, halign: "center", minCellHeight: 10 },
-      columnStyles: { 0: { cellWidth: 60 }, 1: { cellWidth: 60 }, 2: { cellWidth: 60 } },
-      didDrawCell: (data: CellHookData) => {
-        if (data.section !== "body") return;
-
-        const field = ["before", "during", "after"][data.column.index] as
-          "before" | "during" | "after";
-
-        const img = photosData[data.row.index]?.[field];
-
-        if (!img) return;
-
-        try {
-          doc.addImage(
-            img,
-            "JPEG",
-            data.cell.x + 2,
-            data.cell.y + 2,
-            data.cell.width - 4,
-            data.cell.height - 4,
-          );
-        } catch (err) {
-          console.error("Failed to draw image:", err);
-          failedImages.push(`Row ${data.row.index + 1} (${field}) - render error`);
-        }
-      },
-    });
-    fy = getY(doc) + 6;
-
-    if (failedImages.length) {
-      doc.setFontSize(8);
-      doc.setTextColor(200, 0, 0);
-      doc.text(
-        `Note: ${failedImages.length} image(s) could not be embedded: ${failedImages.join(", ")}`,
-        14,
-        fy,
-        { maxWidth: 186 },
-      );
-      doc.setTextColor(20);
-      fy += 8;
-    }
+    fy = (await drawPhotoEvidence(doc, input.photoEvidence, stages, fy)) + 4;
   }
 
   if (fy > 240) {

@@ -8,7 +8,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import SignaturePad from "@/components/SignaturePad";
 import { SERVICES } from "@/lib/services";
-import { generateInspectionPdf } from "@/lib/pdf";
+import { generateInspectionPdf, hasDuringPhotos } from "@/lib/pdf";
+import IncludeDuringToggle from "@/components/IncludeDuringToggle";
 import { INSPECTION_STAGES, inspectionStageBlockedReason } from "@/lib/inspectionStages";
 import { toast } from "sonner";
 import { ArrowLeft, Plus, Trash2, Save, FileDown, UploadCloud } from "lucide-react";
@@ -55,6 +56,9 @@ function InspectionPage() {
   const [sigTechnician, setSigTechnician] = useState("");
   const [remarks, setRemarks] = useState("");
   const [stage, setStage] = useState("initial");
+  // null = follow the default (on only when During has photos); set once the user flips it
+  const [duringPref, setDuringPref] = useState<boolean | null>(null);
+  const includeDuring = duringPref ?? hasDuringPhotos(photos);
   const [saving, setSaving] = useState(false);
   const [inspectionId, setInspectionId] = useState<string | null>(null);
   const [loadingSaved, setLoadingSaved] = useState(false);
@@ -90,6 +94,7 @@ function InspectionPage() {
 
   // reload saved inspection when stage changes
   useEffect(() => {
+    setDuringPref(null);
     loadInspectionForStage(stage);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stage, projectId]);
@@ -320,6 +325,7 @@ function InspectionPage() {
       technician,
       checklist: checklist.map((c) => ({ item: c.item, remark: c.remark, pass: c.pass })),
       photoEvidence: photos,
+      includeDuring,
       signatures: {
         client_name: sigClient,
         inspector_name: sigInspector,
@@ -603,7 +609,12 @@ function InspectionPage() {
         <Textarea rows={3} value={remarks} onChange={(e) => setRemarks(e.target.value)} />
       </section>
 
-      <div className="mt-5 flex flex-wrap justify-end gap-2">
+      <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+        <IncludeDuringToggle
+          checked={includeDuring}
+          onCheckedChange={setDuringPref}
+          hasPhotos={hasDuringPhotos(photos)}
+        />
         <Button variant="outline" onClick={exportPdf}>
           <FileDown className="h-4 w-4 mr-1" />
           Export PDF
