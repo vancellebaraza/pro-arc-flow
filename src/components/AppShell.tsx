@@ -216,7 +216,7 @@ export function AppShell({
         >
           <div className="flex min-w-0 items-center gap-3">
             <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white p-1.5 shadow-[var(--shadow-raised)]">
-              <Logo className="h-full w-full object-contain" />
+              <Logo className="h-auto w-full" wrapperClassName="w-full" />
             </span>
             {!collapsed && (
               <span className="font-display truncate text-lg font-semibold">{title}</span>

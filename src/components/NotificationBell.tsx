@@ -34,6 +34,8 @@ import {
   type NotifScope,
 } from "@/lib/notifications";
 import { cn } from "@/lib/utils";
+import { SantaHat } from "@/components/SantaHat";
+import { isChristmasSeason } from "@/lib/season";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -251,6 +253,7 @@ export function NotificationBell({ role, state }: { role: AppRole; state: State 
             title="Notifications"
             className="bell-glass press relative grid h-10 w-10 place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
+            {isChristmasSeason() && <SantaHat className="-left-0.5 -top-2 w-[18px]" />}
             {unread > 0 && <span className="bell-pulse" aria-hidden />}
             <span className={cn("relative grid place-items-center", ringing && "bell-ring")}>
               {/* Red to orange gradient on the bell stroke (the gradient is defined once, below). */}

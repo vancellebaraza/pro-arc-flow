@@ -948,3 +948,19 @@
     inset: -3.2%;
   }
 }
+
+/* Christmas hat: only the pom-pom moves. */
+@media (prefers-reduced-motion: no-preference) {
+  .santa-pom {
+    transform-origin: 24px 8px;
+    animation: santa-sway 2.6s ease-in-out infinite alternate;
+  }
+}
+@keyframes santa-sway {
+  from {
+    transform: rotate(-9deg);
+  }
+  to {
+    transform: rotate(11deg);
+  }
+}
