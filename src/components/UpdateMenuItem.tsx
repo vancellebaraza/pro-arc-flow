@@ -1,13 +1,15 @@
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
-import { applyUpdate, usePwa } from "@/lib/pwa";
+import { applyRelease, usePwa } from "@/lib/pwa";
+import { useReleased } from "@/lib/release";
 
-/** "Update available" at the top of a mobile menu, only while a new version is waiting. */
+/** "Update available" at the top of a mobile menu, while there is something to update to. */
 export function UpdateMenuItem() {
   const { updateReady } = usePwa();
-  if (!updateReady) return null;
+  const released = useReleased();
+  if (!updateReady && released) return null;
   return (
     <>
-      <DropdownMenuItem onSelect={applyUpdate} className="cursor-pointer font-semibold text-brand">
+      <DropdownMenuItem onSelect={applyRelease} className="cursor-pointer font-semibold text-brand">
         <span className="h-2 w-2 rounded-full bg-brand" aria-hidden />
         Update available
       </DropdownMenuItem>

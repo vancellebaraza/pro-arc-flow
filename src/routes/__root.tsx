@@ -17,6 +17,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { UpdatePill } from "@/components/UpdatePill";
 import { startPwa } from "@/lib/pwa";
 import { startSmoothScroll } from "@/lib/smoothScroll";
+import { syncReleaseCookie, useReleased } from "@/lib/release";
 import { UpdateOverlay } from "@/components/UpdateOverlay";
 import "@/lib/chunk-reload";
 
@@ -194,7 +195,10 @@ function RootComponent() {
   useEffect(() => {
     startPwa();
   }, []);
-  useEffect(() => startSmoothScroll(), []);
+  const released = useReleased();
+  useEffect(() => syncReleaseCookie(), []);
+  // the classic pages keep their plain jumps
+  useEffect(() => (released ? startSmoothScroll() : undefined), [released]);
   useEffect(() => {
     // supabase-js can re-emit SIGNED_IN (for example on tab refocus) for the same
     // user, so only react when the signed-in user actually changes.

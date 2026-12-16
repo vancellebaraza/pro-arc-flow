@@ -142,7 +142,7 @@ export function AppShell({
       {/* Mobile top bar */}
       <div className="fixed inset-x-3 top-3 z-50 flex h-14 items-center justify-between rounded-2xl border bg-card pl-4 pr-2 shadow-[var(--shadow-card)] md:hidden">
         <div className="flex items-center gap-3">
-          <Logo className="h-7 w-auto" />
+          <Logo className="h-7 w-auto" dashboard />
           <h1 className={`font-display text-[1.75rem] font-bold leading-tight text-base ${updateReady ? "hidden min-[430px]:block" : ""}`}>{title}</h1>
         </div>
 
@@ -216,7 +216,7 @@ export function AppShell({
         >
           <div className="flex min-w-0 items-center gap-3">
             <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white p-1.5 shadow-[var(--shadow-raised)]">
-              <Logo className="h-auto w-full" wrapperClassName="w-full" />
+              <Logo className="h-auto w-full" wrapperClassName="w-full" dashboard />
             </span>
             {!collapsed && (
               <span className="font-display truncate text-lg font-semibold">{title}</span>

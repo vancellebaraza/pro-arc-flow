@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { markReleased } from "@/lib/release";
 
 // Service worker registration, the "new version" state and the browser's install offer.
 
@@ -77,6 +78,17 @@ export function applyUpdate() {
   if (state.updating) return;
   set({ updating: true });
   window.setTimeout(activateAndReload, MIN_OVERLAY_MS);
+}
+
+/** The public site's button: also switches this visitor to the current release. */
+export function applyRelease() {
+  if (state.updating) return;
+  set({ updating: true });
+  window.setTimeout(() => {
+    markReleased();
+    if (state.updateReady) activateAndReload();
+    else reload();
+  }, MIN_OVERLAY_MS);
 }
 
 function reload() {

@@ -5,6 +5,8 @@ import { ArrowRight, Menu, ShieldCheck, ClipboardList, BarChart3 } from "lucide-
 import Footer from "@/components/ui/footer";
 
 import { useRef, useState } from "react";
+import ClassicLanding from "@/components/classic/Landing";
+import { renderedReleased, useReleased } from "@/lib/release";
 import { useHeroDepth } from "@/lib/useHeroDepth";
 import { UpdatePill } from "@/components/UpdatePill";
 import { UpdateMenuItem } from "@/components/UpdateMenuItem";
@@ -43,19 +45,25 @@ export const Route = createFileRoute("/")({
           "FusionPro property service operations platform by Vancelle Baraza: electrical, plumbing, landscaping, painting, property management, tank cleaning.",
       },
     ],
-    links: [
-      {
-        rel: "preload",
-        as: "image",
-        type: "image/avif",
-        imageSrcSet: heroSrcSet("avif"),
-        imageSizes: HERO_SIZES,
-        fetchPriority: "high",
-      },
-    ],
+    links: renderedReleased()
+      ? [
+          {
+            rel: "preload",
+            as: "image",
+            type: "image/avif",
+            imageSrcSet: heroSrcSet("avif"),
+            imageSizes: HERO_SIZES,
+            fetchPriority: "high",
+          },
+        ]
+      : [],
   }),
-  component: Landing,
+  component: LandingPage,
 });
+
+function LandingPage() {
+  return useReleased() ? <Landing /> : <ClassicLanding />;
+}
 
 function Landing() {
   const heroRef = useRef<HTMLElement>(null);
@@ -125,7 +133,7 @@ function Landing() {
 
           {/* Desktop Navigation */}
           <nav className="hidden items-center gap-6 text-sm md:flex">
-            <UpdatePill />
+            <UpdatePill publicSite />
             <a href="#services" className="text-muted-foreground transition hover:text-foreground">
               Services
             </a>

@@ -155,7 +155,7 @@ export default function AboutUs() {
 
     {/* Desktop Navigation */}
     <nav className="hidden items-center gap-5 text-sm md:flex lg:gap-6">
-      <UpdatePill />
+      <UpdatePill publicSite />
       <Link
         to="/"
         className="text-muted-foreground transition hover:text-foreground"

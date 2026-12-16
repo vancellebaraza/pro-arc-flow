@@ -6,6 +6,8 @@ import { Logo } from "@/components/Logo";
 import { isVideoUrl } from "@/lib/media";
 import { UpdatePill } from "@/components/UpdatePill";
 import { usePwa } from "@/lib/pwa";
+import { useReleased } from "@/lib/release";
+import { cn } from "@/lib/utils";
 
 interface GallerySet {
   id: string;
@@ -273,19 +275,21 @@ export default function GalleryShowcase() {
 
   const total = sets.length;
   const { updateReady } = usePwa();
+  const released = useReleased();
+  const offerUpdate = updateReady || !released;
 
   return (
-    <div className="public-type bg-background">
+    <div className={cn("bg-background", released && "public-type")}>
       <header className="relative z-20 flex h-16 items-center justify-between border-b bg-background/90 px-4 backdrop-blur sm:px-6">
         <Link to="/" aria-label="Back to home" className="flex items-center">
           <Logo className="h-10 w-auto sm:h-12" />
         </Link>
 
         <div className="flex items-center gap-2 sm:gap-4">
-          <UpdatePill />
+          <UpdatePill publicSite />
           {total > 0 && (
             <span
-              className={`text-xs font-medium tabular-nums tracking-[0.2em] text-muted-foreground ${updateReady ? "hidden sm:inline" : ""}`}
+              className={`text-xs font-medium tabular-nums tracking-[0.2em] text-muted-foreground ${offerUpdate ? "hidden sm:inline" : ""}`}
             >
               {String(current + 1).padStart(2, "0")} / {String(total).padStart(2, "0")}
             </span>

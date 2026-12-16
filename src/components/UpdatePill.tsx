@@ -1,17 +1,22 @@
 import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { applyUpdate, usePwa } from "@/lib/pwa";
+import { applyRelease, applyUpdate, usePwa } from "@/lib/pwa";
+import { useReleased } from "@/lib/release";
 
-/** Shown only while a new version is waiting. Glass like the bell's button. */
-export function UpdatePill({ className }: { className?: string }) {
+/**
+ * Shown while a new version is waiting. On the public site (`publicSite`) also until the
+ * visitor has switched to the current release. Glass like the bell's button.
+ */
+export function UpdatePill({ className, publicSite }: { className?: string; publicSite?: boolean }) {
   const { updateReady, updating } = usePwa();
-  if (!updateReady) return null;
+  const released = useReleased();
+  if (!updateReady && !(publicSite && !released)) return null;
   return (
     // the appear animation sits on a wrapper so it does not override the press transform
     <span className={cn("update-pill-in inline-flex shrink-0", className)} role="status">
       <button
         type="button"
-        onClick={applyUpdate}
+        onClick={publicSite ? applyRelease : applyUpdate}
         disabled={updating}
         className="bell-glass press inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-full px-4 text-sm font-semibold text-brand outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
