@@ -18,6 +18,7 @@ export default defineConfig({
     nitro({
       preset: "cloudflare-pages",
       routeRules: {
+        "/images/hero/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } },
         "/sw.js": { headers: { "cache-control": "no-cache" } },
         "/manifest.webmanifest": { headers: { "cache-control": "no-cache" } },
       },

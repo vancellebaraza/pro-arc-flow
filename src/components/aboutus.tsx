@@ -18,6 +18,9 @@ import Footer from "@/components/ui/footer";
 import { Logo } from "@/components/Logo";
 import { ArrowRight } from "lucide-react";
 import { Link } from "@tanstack/react-router";
+import { useRef } from "react";
+import { useHeroParallax } from "@/lib/useHeroParallax";
+import { useReveal } from "@/lib/useReveal";
 import aboutHero from "../assets/hero1.jpeg";
 import WhatsAppButton from "./WhatsAppButton2";
 import {
@@ -132,8 +135,14 @@ export default function AboutUs() {
     },
   ];
 
+  const pageRef = useRef<HTMLElement>(null);
+  const heroRef = useRef<HTMLElement>(null);
+  const heroImageRef = useRef<HTMLImageElement>(null);
+  useHeroParallax(heroRef, [{ ref: heroImageRef, rate: 0.06, cap: 32 }]);
+  useReveal(pageRef);
+
   return (
-    <main className="bg-background">
+    <main ref={pageRef} className="public-type overflow-x-clip bg-background">
 <header className="sticky top-0 z-30 border-b bg-background/80 backdrop-blur">
   <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
 
@@ -211,10 +220,11 @@ export default function AboutUs() {
   </div>
 </header>
 {/* Hero */}
-<section className="relative overflow-hidden border-b">
+<section ref={heroRef} className="relative overflow-hidden border-b">
   {/* Background Image */}
   <div className="absolute inset-0">
     <img
+      ref={heroImageRef}
       src={aboutHero}
       alt="FusionPro property maintenance"
       className="absolute inset-0 h-full w-full object-cover object-[center_30%]"
@@ -250,7 +260,7 @@ export default function AboutUs() {
 
       {/* Who We Are */}
       <section className="bg-surface">
-        <div className="mx-auto max-w-7xl px-6 py-20 md:py-24">
+        <div data-reveal className="mx-auto max-w-7xl px-6 py-20 md:py-24">
 
           <div className="grid gap-12 lg:grid-cols-2 lg:items-center">
 
@@ -307,7 +317,7 @@ export default function AboutUs() {
 
       {/* Our Approach */}
       <section>
-        <div className="mx-auto max-w-7xl px-6 py-20 md:py-24">
+        <div data-reveal className="mx-auto max-w-7xl px-6 py-20 md:py-24">
 
           <div className="max-w-2xl">
             <p className="text-sm font-semibold uppercase tracking-[0.18em] text-primary">
@@ -353,7 +363,7 @@ export default function AboutUs() {
 
       {/* Mission */}
       <section className="bg-surface">
-        <div className="mx-auto max-w-7xl px-6 py-20 md:py-24">
+        <div data-reveal className="mx-auto max-w-7xl px-6 py-20 md:py-24">
 
           <div className="grid gap-10 lg:grid-cols-[0.8fr_1.2fr] lg:items-center">
 
@@ -394,7 +404,7 @@ export default function AboutUs() {
 
       {/* Vision */}
       <section>
-        <div className="mx-auto max-w-7xl px-6 py-20 md:py-24">
+        <div data-reveal className="mx-auto max-w-7xl px-6 py-20 md:py-24">
 
           <div className="grid gap-10 lg:grid-cols-[1.2fr_0.8fr] lg:items-center">
 
@@ -448,7 +458,7 @@ export default function AboutUs() {
 
       {/* Core Values */}
       <section className="bg-surface">
-        <div className="mx-auto max-w-7xl px-6 py-20 md:py-24">
+        <div data-reveal className="mx-auto max-w-7xl px-6 py-20 md:py-24">
 
           <div className="max-w-2xl">
             <p className="text-sm font-semibold uppercase tracking-[0.18em] text-primary">
@@ -490,7 +500,7 @@ export default function AboutUs() {
 
       {/* Why Choose FusionPro */}
       <section>
-        <div className="mx-auto max-w-7xl px-6 py-20 md:py-24">
+        <div data-reveal className="mx-auto max-w-7xl px-6 py-20 md:py-24">
 
           <div className="text-center">
             <p className="text-sm font-semibold uppercase tracking-[0.18em] text-primary">
@@ -537,7 +547,7 @@ export default function AboutUs() {
 
       {/* FusionPro Keeps Properties Working */}
       <section className="bg-surface">
-        <div className="mx-auto max-w-7xl px-6 py-20 md:py-24">
+        <div data-reveal className="mx-auto max-w-7xl px-6 py-20 md:py-24">
 
           <div className="grid gap-12 lg:grid-cols-[0.8fr_1.2fr] lg:items-center">
 
@@ -587,7 +597,7 @@ export default function AboutUs() {
 
       {/* CTA */}
       <section>
-        <div className="mx-auto max-w-7xl px-6 py-20 md:py-24">
+        <div data-reveal className="mx-auto max-w-7xl px-6 py-20 md:py-24">
 
           <div className="rounded-3xl bg-primary px-8 py-12 text-center md:px-16 md:py-16">
 

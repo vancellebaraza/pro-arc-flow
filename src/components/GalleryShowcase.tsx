@@ -272,7 +272,7 @@ export default function GalleryShowcase() {
   const total = sets.length;
 
   return (
-    <div className="bg-background">
+    <div className="public-type bg-background">
       <header className="relative z-20 flex h-16 items-center justify-between border-b bg-background/90 px-4 backdrop-blur sm:px-6">
         <Link to="/" aria-label="Back to home" className="flex items-center">
           <Logo className="h-10 w-auto sm:h-12" />

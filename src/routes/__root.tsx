@@ -136,6 +136,12 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         media: "print",
         "data-font-swap": "",
       },
+      {
+        rel: "stylesheet",
+        href: "https://fonts.googleapis.com/css2?family=Instrument+Serif&display=swap",
+        media: "print",
+        "data-font-swap": "",
+      },
     ],
   }),
   shellComponent: RootShell,

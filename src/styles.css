@@ -9,6 +9,7 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+  --font-serif: "Instrument Serif", "Iowan Old Style", Georgia, ui-serif, serif;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -736,5 +737,118 @@
   to {
     opacity: 0;
     transform: scale(2.6);
+  }
+}
+
+/* Public pages: light serif headings, clean sans body. Dashboards are not touched. */
+.public-type h1,
+.public-type h2,
+.public-type h3 {
+  font-family: var(--font-serif);
+  font-weight: 400;
+  letter-spacing: -0.005em;
+  text-wrap: balance;
+}
+.public-type h2 {
+  font-size: clamp(2rem, 1.4rem + 2vw, 3.25rem);
+  line-height: 1.08;
+}
+.public-type h3 {
+  font-size: 1.45rem;
+  line-height: 1.2;
+}
+.public-type .font-semibold,
+.public-type .font-bold {
+  font-weight: 500;
+}
+
+/* Keeps the hero text readable over the photo. */
+.hero-scrim {
+  background: linear-gradient(
+    90deg,
+    var(--background) 0%,
+    color-mix(in oklab, var(--background) 90%, transparent) 40%,
+    color-mix(in oklab, var(--background) 35%, transparent) 56%,
+    transparent 70%
+  );
+}
+@media (max-width: 1023px) {
+  .hero-scrim {
+    background: linear-gradient(
+      90deg,
+      color-mix(in oklab, var(--background) 92%, transparent) 0%,
+      color-mix(in oklab, var(--background) 80%, transparent) 55%,
+      color-mix(in oklab, var(--background) 20%, transparent) 100%
+    );
+  }
+}
+/* Upright phones and tablets: text on top, the team in the space underneath. */
+@media (max-width: 1023px) and (orientation: portrait) {
+  .hero-scrim {
+    background: linear-gradient(180deg, var(--background) 0%, var(--background) 52%, transparent 78%);
+    opacity: 0.75;
+  }
+  .hero-photo {
+    top: 54%;
+    mask-image: linear-gradient(to bottom, transparent, #000 30%);
+  }
+}
+
+/* Motion: transform and opacity only (emilkowalski/skills). */
+@media (prefers-reduced-motion: no-preference) {
+  .hero-rise > * {
+    animation: rise-in 600ms cubic-bezier(0.23, 1, 0.32, 1) both;
+  }
+  .hero-rise > :nth-child(2) {
+    animation-delay: 60ms;
+  }
+  .hero-rise > :nth-child(3) {
+    animation-delay: 120ms;
+  }
+  .hero-rise > :nth-child(4) {
+    animation-delay: 180ms;
+  }
+  .reveal-pending {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  .reveal-in {
+    animation: rise-in 500ms cubic-bezier(0.23, 1, 0.32, 1) both;
+  }
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
+/* Very small phones: smaller body text so the hero still fits one screen. */
+@media (max-width: 374px) and (max-height: 620px) {
+  .hero-stack > .relative {
+    padding-top: 0.75rem;
+    padding-bottom: calc(0.75rem + var(--sheet));
+  }
+
+  .hero-rise > p:nth-of-type(2) {
+    font-size: 0.8125rem;
+    line-height: 1.4;
+  }
+}
+
+/* Services overlaps the hero as a rounded sheet. */
+:root {
+  --sheet: clamp(1.25rem, 4svh, 2.5rem);
+}
+.hero-sheet {
+  margin-top: calc(-1 * var(--sheet));
+  border-radius: var(--sheet) var(--sheet) 0 0;
+  box-shadow: 0 -16px 40px rgb(0 0 0 / 0.14);
+}
+/* Only where the hero fits on screen, otherwise its lower part could not be reached. */
+@media (min-height: 640px) and (prefers-reduced-motion: no-preference) {
+  .hero-stack {
+    position: sticky;
+    top: 4rem;
   }
 }

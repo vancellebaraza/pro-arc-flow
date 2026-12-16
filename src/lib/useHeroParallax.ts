@@ -8,9 +8,13 @@ interface Layer {
   cap: number;
 }
 
-/** Below this width the effect runs at a third of its desktop intensity. */
-const MOBILE_QUERY = "(max-width: 767px)";
-const MOBILE_SCALE = 1 / 3;
+/** Phones (either way round) get the fades only. */
+const SMALL_QUERY = "(max-width: 767px), (max-height: 500px)";
+
+function lowPower() {
+  const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  return (memory !== undefined && memory <= 2) || navigator.hardwareConcurrency <= 2;
+}
 
 /**
  * Light scroll parallax for a hero. Writes translate3d straight to the layers' styles from
@@ -24,29 +28,25 @@ export function useHeroParallax(hero: RefObject<HTMLElement | null>, layers: Lay
     if (!section) return;
 
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const mobile = window.matchMedia(MOBILE_QUERY);
+    const small = window.matchMedia(SMALL_QUERY);
     let frame = 0;
     let running = false;
     let observer: IntersectionObserver | null = null;
 
     const apply = () => {
       frame = 0;
-      const scrolled = Math.max(0, -section.getBoundingClientRect().top);
-      const scale = mobile.matches ? MOBILE_SCALE : 1;
+      // window.scrollY, because a sticky hero's own position stops changing
+      const scrolled = Math.max(0, window.scrollY);
       for (const { ref, rate, cap } of layers) {
         const el = ref.current;
         if (!el) continue;
-        const distance = Math.min(Math.abs(rate) * scrolled * scale, cap * scale);
+        const distance = Math.min(Math.abs(rate) * scrolled, cap);
         el.style.transform = `translate3d(0, ${Math.sign(rate) * distance}px, 0)`;
       }
     };
 
     const onScroll = () => {
       if (!frame) frame = requestAnimationFrame(apply);
-    };
-
-    const onBreakpointChange = () => {
-      if (running) onScroll();
     };
 
     const run = () => {
@@ -71,7 +71,7 @@ export function useHeroParallax(hero: RefObject<HTMLElement | null>, layers: Lay
     };
 
     const start = () => {
-      if (reduceMotion.matches) return;
+      if (reduceMotion.matches || small.matches || lowPower()) return;
       observer = new IntersectionObserver(([entry]) => (entry.isIntersecting ? run() : pause()));
       observer.observe(section);
     };
@@ -90,11 +90,11 @@ export function useHeroParallax(hero: RefObject<HTMLElement | null>, layers: Lay
 
     start();
     reduceMotion.addEventListener("change", onMotionPreferenceChange);
-    mobile.addEventListener("change", onBreakpointChange);
+    small.addEventListener("change", onMotionPreferenceChange);
 
     return () => {
       reduceMotion.removeEventListener("change", onMotionPreferenceChange);
-      mobile.removeEventListener("change", onBreakpointChange);
+      small.removeEventListener("change", onMotionPreferenceChange);
       stop();
     };
     // The layer list is a stable literal at the call site; the refs are what matter.

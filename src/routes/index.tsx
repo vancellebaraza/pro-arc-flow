@@ -6,6 +6,8 @@ import Footer from "@/components/ui/footer";
 
 import { useRef, useState } from "react";
 import { useHeroParallax } from "@/lib/useHeroParallax";
+import { useReveal } from "@/lib/useReveal";
+import { HeroPicture, HERO_SIZES, heroSrcSet } from "@/components/HeroPicture";
 import { warmLoginHero } from "@/lib/loginHero";
 import {
   Dialog,
@@ -39,6 +41,16 @@ export const Route = createFileRoute("/")({
           "FusionPro property service operations platform by Vancelle Baraza: electrical, plumbing, landscaping, painting, property management, tank cleaning.",
       },
     ],
+    links: [
+      {
+        rel: "preload",
+        as: "image",
+        type: "image/avif",
+        imageSrcSet: heroSrcSet("avif"),
+        imageSizes: HERO_SIZES,
+        fetchPriority: "high",
+      },
+    ],
   }),
   component: Landing,
 });
@@ -46,11 +58,9 @@ export const Route = createFileRoute("/")({
 function Landing() {
   const heroRef = useRef<HTMLElement>(null);
   const heroBgRef = useRef<HTMLDivElement>(null);
-  const heroTextRef = useRef<HTMLDivElement>(null);
-  useHeroParallax(heroRef, [
-    { ref: heroBgRef, rate: 0.18, cap: 60 },
-    { ref: heroTextRef, rate: -0.06, cap: 24 },
-  ]);
+  const pageRef = useRef<HTMLDivElement>(null);
+  useHeroParallax(heroRef, [{ ref: heroBgRef, rate: -0.12, cap: 96 }]);
+  useReveal(pageRef);
 
   const [selectedService, setSelectedService] = useState<(typeof SERVICES)[number] | null>(null);
 
@@ -100,7 +110,7 @@ function Landing() {
     setOpen(true);
   };
   return (
-    <div className="min-h-screen bg-background text-foreground">
+    <div ref={pageRef} className="public-type min-h-screen overflow-x-clip bg-background text-foreground">
       <header className="sticky top-0 z-30 border-b bg-background/80 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
           {/* Logo */}
@@ -180,36 +190,31 @@ function Landing() {
         </div>
       </header>
 
-      <section ref={heroRef} className="relative overflow-hidden bg-white fade-in">
-        <div className="pointer-events-none absolute inset-0">
-          {/* Extends 64px above the hero so the layer never shows an edge as it shifts down. */}
-          <div ref={heroBgRef} className="absolute inset-x-0 -top-16 bottom-0">
-            <img
-              src="/images/hero-engineer.png"
-              alt="Engineer on site"
-              className="absolute inset-0 h-full w-full [view-transition-name:hero-visual] object-cover object-[right_center]"
-            />
-          </div>
-          <div className="absolute inset-0 hidden md:block bg-[radial-gradient(circle_at_top_left,rgba(255,255,255,0.98),transparent_24%),radial-gradient(circle_at_bottom_left,rgba(255,255,255,0.96),transparent_28%),linear-gradient(90deg,rgba(255,255,255,0.98),rgba(255,255,255,0.6)_35%,transparent_65%),linear-gradient(180deg,rgba(255,255,255,0.95),transparent_42%)]" />
-          <div className="absolute inset-0 block md:hidden bg-[linear-gradient(180deg,rgba(255,255,255,0.97)_0%,rgba(255,255,255,0.97)_55%,rgba(255,255,255,0.8)_75%,rgba(255,255,255,0.55)_100%)]" />
+      {/* The hero stays put while Services slides up over it; the wrapper ends that after Services. */}
+      <div className="relative">
+      {/* one screen tall, below the 4rem header */}
+      <section ref={heroRef} className="hero-stack relative flex min-h-[calc(100svh-4rem)] items-center portrait:max-lg:items-start overflow-hidden bg-background">
+        <div ref={heroBgRef} className="pointer-events-none absolute inset-0">
+          <HeroPicture alt="Engineer on site" />
         </div>
+        <div className="hero-scrim pointer-events-none absolute inset-0" />
 
-        <div className="relative mx-auto max-w-6xl px-6 pt-24 pb-20 z-10">
+        <div className="relative z-10 mx-auto w-full max-w-6xl px-6 pt-[clamp(1.25rem,6svh,5rem)] pb-[calc(clamp(1.25rem,6svh,5rem)+var(--sheet))]">
           <div className="grid gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-center">
-            <div ref={heroTextRef} className="relative">
-              <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
+            <div className="hero-rise relative">
+              <p className="text-[clamp(0.7rem,0.6rem+0.4vw,0.8125rem)] font-medium uppercase tracking-[0.18em] text-muted-foreground">
                 FusionPro limited · Repairs & Renovations
               </p>
-              <h1 className="mt-4 text-4xl md:text-6xl font-semibold tracking-tight leading-[1.05] max-w-3xl">
+              <h1 className="mt-[clamp(0.5rem,2svh,1rem)] max-w-3xl text-[clamp(1.9rem,min(0.75rem+4.4vw,8svh),5rem)] leading-[1.02]">
                 Your trusted partner for repairs, renovations, and property improvement.
               </h1>
-              <p className="mt-6 max-w-2xl text-base md:text-lg text-muted-foreground leading-relaxed">
+              <p className="mt-[clamp(0.75rem,3svh,1.5rem)] max-w-2xl text-[clamp(0.9375rem,0.85rem+0.35vw,1.125rem)] leading-relaxed text-muted-foreground">
                 FusionPro Limited delivers reliable repair, maintenance,renovation, and home
                 improvement services for home owners,landlords,businesses, and property managers.
                 From small fixes to complete renovations, we handle every project with quality
                 craftsmanship and attention to detail.
               </p>
-              <div className="mt-10 flex flex-wrap gap-3">
+              <div className="mt-[clamp(1rem,5svh,2.5rem)] flex flex-wrap gap-3">
                 <Link
                   to="/auth"
                   onPointerEnter={warmLoginHero}
@@ -232,24 +237,24 @@ function Landing() {
         </div>
       </section>
 
-      <section id="services" className="border-t bg-surface">
-        <div className="mx-auto max-w-6xl px-6 py-20">
-          <div className="flex items-end justify-between flex-wrap gap-4">
+      <section id="services" className="hero-sheet relative z-10 scroll-mt-16 bg-surface">
+        <div className="mx-auto max-w-7xl px-6 py-[clamp(2.5rem,7svh,5rem)]">
+          <div data-reveal className="flex items-end justify-between flex-wrap gap-4">
             <div>
-              <h2 className="text-2xl md:text-3xl font-semibold tracking-tight">Services</h2>
+              <h2 className="tracking-tight">Services</h2>
               <p className="mt-2 text-muted-foreground">
                 End-to-end coverage across property operations.
               </p>
             </div>
           </div>
-          <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-[clamp(1.25rem,4svh,2.5rem)] grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {SERVICES.map((s) => (
+              <div key={s.key} data-reveal className="grid">
               <article
-                key={s.key}
                 onClick={() => openService(s)}
-                className="group cursor-pointer overflow-hidden rounded-xl border bg-card transition hover:border-foreground/30 hover:-translate-y-1 hover:shadow-xl"
+                className="group min-w-0 cursor-pointer overflow-hidden rounded-xl border bg-card transition hover:border-foreground/30 hover:-translate-y-1 hover:shadow-xl"
               >
-                <div className="relative aspect-[16/10] overflow-hidden">
+                <div className="relative aspect-[16/10] overflow-hidden lg:aspect-auto lg:h-[clamp(9rem,24svh,13rem)]">
                   <img
                     src={s.image}
                     alt={s.label}
@@ -284,10 +289,12 @@ function Landing() {
                   </div>
                 </div>
               </article>
+              </div>
             ))}
           </div>
         </div>
       </section>
+      </div>
 
       {/* <section id="about" className="border-t">
         <div className="mx-auto max-w-6xl px-6 py-20 grid md:grid-cols-3 gap-10">
@@ -325,7 +332,7 @@ function Landing() {
         </div>
       </section> */}
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-3xl p-0 overflow-hidden">
+        <DialogContent className="public-type max-w-3xl p-0 overflow-hidden">
           {selectedService && (
             <>
               <img
@@ -362,7 +369,7 @@ function Landing() {
       </Dialog>
 
       <Dialog open={inquiryService !== null} onOpenChange={(o) => !o && setInquiryService(null)}>
-        <DialogContent>
+        <DialogContent className="public-type">
           <DialogHeader>
             <DialogTitle>Enquire about {inquiryService?.label}</DialogTitle>
             <DialogDescription>
