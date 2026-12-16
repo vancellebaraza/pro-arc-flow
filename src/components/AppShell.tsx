@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
 import type { LucideIcon } from "lucide-react";
-import { ChevronsLeft, ChevronsRight, LogOut, Menu } from "lucide-react";
+import { ChevronsLeft, ChevronsRight, Download, LogOut, Menu } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,6 +13,9 @@ import {
 import type { AppRole } from "@/lib/auth";
 import { useMyRoles } from "@/lib/auth";
 import { useDisplayName } from "@/hooks/use-display-name";
+import { UpdatePill } from "@/components/UpdatePill";
+import { InstallApp } from "@/components/InstallApp";
+import { promptInstall, usePwa } from "@/lib/pwa";
 import { NotificationBell, useNotifications } from "@/components/NotificationBell";
 import type { NotifScope } from "@/lib/notifications";
 
@@ -131,6 +134,7 @@ export function AppShell({
     : "justify-center lg:justify-start lg:pr-4";
 
   const displayName = useDisplayName(user);
+  const { canInstall, iosTip, updateReady } = usePwa();
   const toggleLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
 
   return (
@@ -139,10 +143,11 @@ export function AppShell({
       <div className="fixed inset-x-3 top-3 z-50 flex h-14 items-center justify-between rounded-2xl border bg-card pl-4 pr-2 shadow-[var(--shadow-card)] md:hidden">
         <div className="flex items-center gap-3">
           <Logo className="h-7 w-auto" />
-          <h1 className="font-display text-[1.75rem] font-bold leading-tight text-base">{title}</h1>
+          <h1 className={`font-display text-[1.75rem] font-bold leading-tight text-base ${updateReady ? "hidden min-[430px]:block" : ""}`}>{title}</h1>
         </div>
 
         <div className="flex items-center gap-2">
+        <UpdatePill />
         <div className="md:hidden">
           <NotificationBell role={bellRole} state={notifications} />
         </div>
@@ -174,6 +179,20 @@ export function AppShell({
                 </DropdownMenuItem>
               );
             })}
+
+            {canInstall && (
+              <DropdownMenuItem onClick={() => void promptInstall()} className="gap-3">
+                <span className="tile-ink grid h-9 w-9 shrink-0 place-items-center rounded-xl">
+                  <Download className="h-4 w-4" />
+                </span>
+                Install app
+              </DropdownMenuItem>
+            )}
+            {iosTip && (
+              <p className="px-2 py-2 text-xs text-muted-foreground">
+                Install: tap Share → Add to Home Screen
+              </p>
+            )}
 
             <DropdownMenuItem onClick={onSignOut} className="gap-3">
               <span className="tile-ink grid h-9 w-9 shrink-0 place-items-center rounded-xl">
@@ -278,6 +297,7 @@ export function AppShell({
               </div>
             </div>
           )}
+          <InstallApp rowAlign={rowAlign} showLabel={showLabel} />
           <button
             type="button"
             onClick={onSignOut}
@@ -296,6 +316,7 @@ export function AppShell({
       <main className="mt-20 min-w-0 flex-1 px-4 pb-6 md:mt-0 md:px-5 md:pt-4 xl:px-6">
         <div className="mb-4 hidden h-12 items-center justify-end gap-2 md:flex">
           {actions}
+          <UpdatePill />
           <NotificationBell role={bellRole} state={notifications} />
         </div>
         {children}

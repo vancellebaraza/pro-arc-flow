@@ -4,6 +4,7 @@ import {
   Link,
   createRootRouteWithContext,
   useRouter,
+  useRouterState,
   HeadContent,
   Scripts,
 } from "@tanstack/react-router";
@@ -13,6 +14,12 @@ import { useEffect, type ReactNode } from "react";
 import appCss from "../styles.css?url";
 import { Toaster } from "@/components/ui/sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { UpdatePill } from "@/components/UpdatePill";
+import { startPwa } from "@/lib/pwa";
+import "@/lib/chunk-reload";
+
+// Pages without the app shell (and so without a bell) show the update pill in a corner.
+const PUBLIC_PATHS = ["/", "/about", "/auth", "/gallery", "/reset-password"];
 
 function NotFoundComponent() {
   return (
@@ -74,6 +81,11 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: "FusionPro — Property Operations Platform" },
       { name: "author", content: "Vancelle Baraza" },
+      { name: "theme-color", content: "#d42325" },
+      { name: "mobile-web-app-capable", content: "yes" },
+      { name: "apple-mobile-web-app-capable", content: "yes" },
+      { name: "apple-mobile-web-app-title", content: "FusionPro" },
+      { name: "apple-mobile-web-app-status-bar-style", content: "default" },
       {
         name: "description",
         content:
@@ -106,6 +118,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     ],
     links: [
       { rel: "stylesheet", href: appCss },
+      { rel: "manifest", href: "/manifest.webmanifest" },
+      { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
       // Loaded with media="print" and switched to "all" by the script in RootShell,
@@ -163,6 +177,10 @@ function RootShell({ children }: { children: ReactNode }) {
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   const router = useRouter();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  useEffect(() => {
+    startPwa();
+  }, []);
   useEffect(() => {
     // supabase-js can re-emit SIGNED_IN (for example on tab refocus) for the same
     // user, so only react when the signed-in user actually changes.
@@ -187,7 +205,7 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <Outlet />
-     
+      {PUBLIC_PATHS.includes(pathname) && <UpdatePill className="fixed bottom-4 left-4 z-50" />}
       <Toaster richColors position="top-right" />
     </QueryClientProvider>
   );

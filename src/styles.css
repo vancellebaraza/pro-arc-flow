@@ -711,3 +711,30 @@
 @media (prefers-reduced-motion: reduce) {
   .bell-pulse { display: none; }
 }
+
+/* "Update available" pill: transform and opacity only (emilkowalski/skills). */
+@media (prefers-reduced-motion: no-preference) {
+  .update-pill-in {
+    animation: update-pill-in 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
+  }
+  .update-pill-pulse {
+    animation: update-pill-pulse 2s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+  }
+}
+@keyframes update-pill-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.95);
+  }
+}
+@keyframes update-pill-pulse {
+  from {
+    opacity: 0.6;
+    transform: scale(1);
+  }
+  70%,
+  to {
+    opacity: 0;
+    transform: scale(2.6);
+  }
+}

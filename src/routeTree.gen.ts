@@ -34,6 +34,7 @@ import { Route as AuthenticatedAccountantCashbookRouteImport } from './routes/_a
 import { Route as AuthenticatedAccountantInvoicesRouteImport } from './routes/_authenticated/accountant/invoices'
 import { Route as AuthenticatedAccountantJournalRouteImport } from './routes/_authenticated/accountant/journal'
 import { Route as AuthenticatedAccountantPaymentsRouteImport } from './routes/_authenticated/accountant/payments'
+import { Route as AuthenticatedAccountantProjectAccountsRouteImport } from './routes/_authenticated/accountant/project-accounts'
 import { Route as AuthenticatedAccountantReconcileRouteImport } from './routes/_authenticated/accountant/reconcile'
 import { Route as AuthenticatedAccountantReportsRouteImport } from './routes/_authenticated/accountant/reports'
 import { Route as AuthenticatedAccountantSettingsRouteImport } from './routes/_authenticated/accountant/settings'
@@ -210,6 +211,12 @@ const AuthenticatedAccountantPaymentsRoute =
   AuthenticatedAccountantPaymentsRouteImport.update({
     id: '/payments',
     path: '/payments',
+    getParentRoute: () => AuthenticatedAccountantRouteRoute,
+  } as any)
+const AuthenticatedAccountantProjectAccountsRoute =
+  AuthenticatedAccountantProjectAccountsRouteImport.update({
+    id: '/project-accounts',
+    path: '/project-accounts',
     getParentRoute: () => AuthenticatedAccountantRouteRoute,
   } as any)
 const AuthenticatedAccountantReconcileRoute =
@@ -450,6 +457,7 @@ export interface FileRoutesByFullPath {
   '/accountant/invoices': typeof AuthenticatedAccountantInvoicesRoute
   '/accountant/journal': typeof AuthenticatedAccountantJournalRoute
   '/accountant/payments': typeof AuthenticatedAccountantPaymentsRoute
+  '/accountant/project-accounts': typeof AuthenticatedAccountantProjectAccountsRoute
   '/accountant/reconcile': typeof AuthenticatedAccountantReconcileRoute
   '/accountant/reports': typeof AuthenticatedAccountantReportsRoute
   '/accountant/settings': typeof AuthenticatedAccountantSettingsRoute
@@ -507,6 +515,7 @@ export interface FileRoutesByTo {
   '/accountant/invoices': typeof AuthenticatedAccountantInvoicesRoute
   '/accountant/journal': typeof AuthenticatedAccountantJournalRoute
   '/accountant/payments': typeof AuthenticatedAccountantPaymentsRoute
+  '/accountant/project-accounts': typeof AuthenticatedAccountantProjectAccountsRoute
   '/accountant/reconcile': typeof AuthenticatedAccountantReconcileRoute
   '/accountant/reports': typeof AuthenticatedAccountantReportsRoute
   '/accountant/settings': typeof AuthenticatedAccountantSettingsRoute
@@ -571,6 +580,7 @@ export interface FileRoutesById {
   '/_authenticated/accountant/invoices': typeof AuthenticatedAccountantInvoicesRoute
   '/_authenticated/accountant/journal': typeof AuthenticatedAccountantJournalRoute
   '/_authenticated/accountant/payments': typeof AuthenticatedAccountantPaymentsRoute
+  '/_authenticated/accountant/project-accounts': typeof AuthenticatedAccountantProjectAccountsRoute
   '/_authenticated/accountant/reconcile': typeof AuthenticatedAccountantReconcileRoute
   '/_authenticated/accountant/reports': typeof AuthenticatedAccountantReportsRoute
   '/_authenticated/accountant/settings': typeof AuthenticatedAccountantSettingsRoute
@@ -635,6 +645,7 @@ export interface FileRouteTypes {
     | '/accountant/invoices'
     | '/accountant/journal'
     | '/accountant/payments'
+    | '/accountant/project-accounts'
     | '/accountant/reconcile'
     | '/accountant/reports'
     | '/accountant/settings'
@@ -692,6 +703,7 @@ export interface FileRouteTypes {
     | '/accountant/invoices'
     | '/accountant/journal'
     | '/accountant/payments'
+    | '/accountant/project-accounts'
     | '/accountant/reconcile'
     | '/accountant/reports'
     | '/accountant/settings'
@@ -755,6 +767,7 @@ export interface FileRouteTypes {
     | '/_authenticated/accountant/invoices'
     | '/_authenticated/accountant/journal'
     | '/_authenticated/accountant/payments'
+    | '/_authenticated/accountant/project-accounts'
     | '/_authenticated/accountant/reconcile'
     | '/_authenticated/accountant/reports'
     | '/_authenticated/accountant/settings'
@@ -978,6 +991,13 @@ declare module '@tanstack/react-router' {
       path: '/payments'
       fullPath: '/accountant/payments'
       preLoaderRoute: typeof AuthenticatedAccountantPaymentsRouteImport
+      parentRoute: typeof AuthenticatedAccountantRouteRoute
+    }
+    '/_authenticated/accountant/project-accounts': {
+      id: '/_authenticated/accountant/project-accounts'
+      path: '/project-accounts'
+      fullPath: '/accountant/project-accounts'
+      preLoaderRoute: typeof AuthenticatedAccountantProjectAccountsRouteImport
       parentRoute: typeof AuthenticatedAccountantRouteRoute
     }
     '/_authenticated/accountant/reconcile': {
@@ -1247,6 +1267,7 @@ interface AuthenticatedAccountantRouteRouteChildren {
   AuthenticatedAccountantInvoicesRoute: typeof AuthenticatedAccountantInvoicesRoute
   AuthenticatedAccountantJournalRoute: typeof AuthenticatedAccountantJournalRoute
   AuthenticatedAccountantPaymentsRoute: typeof AuthenticatedAccountantPaymentsRoute
+  AuthenticatedAccountantProjectAccountsRoute: typeof AuthenticatedAccountantProjectAccountsRoute
   AuthenticatedAccountantReconcileRoute: typeof AuthenticatedAccountantReconcileRoute
   AuthenticatedAccountantReportsRoute: typeof AuthenticatedAccountantReportsRoute
   AuthenticatedAccountantSettingsRoute: typeof AuthenticatedAccountantSettingsRoute
@@ -1270,6 +1291,8 @@ const AuthenticatedAccountantRouteRouteChildren: AuthenticatedAccountantRouteRou
     AuthenticatedAccountantInvoicesRoute: AuthenticatedAccountantInvoicesRoute,
     AuthenticatedAccountantJournalRoute: AuthenticatedAccountantJournalRoute,
     AuthenticatedAccountantPaymentsRoute: AuthenticatedAccountantPaymentsRoute,
+    AuthenticatedAccountantProjectAccountsRoute:
+      AuthenticatedAccountantProjectAccountsRoute,
     AuthenticatedAccountantReconcileRoute:
       AuthenticatedAccountantReconcileRoute,
     AuthenticatedAccountantReportsRoute: AuthenticatedAccountantReportsRoute,
