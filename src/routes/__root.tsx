@@ -16,10 +16,12 @@ import { Toaster } from "@/components/ui/sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { UpdatePill } from "@/components/UpdatePill";
 import { startPwa } from "@/lib/pwa";
+import { startSmoothScroll } from "@/lib/smoothScroll";
+import { UpdateOverlay } from "@/components/UpdateOverlay";
 import "@/lib/chunk-reload";
 
-// Pages without the app shell (and so without a bell) show the update pill in a corner.
-const PUBLIC_PATHS = ["/", "/about", "/auth", "/gallery", "/reset-password"];
+// Pages with neither a nav bar nor the app shell show the update pill in a corner.
+const CORNER_PILL_PATHS = ["/auth", "/reset-password"];
 
 function NotFoundComponent() {
   return (
@@ -160,6 +162,11 @@ function RootShell({ children }: { children: ReactNode }) {
             __html: `document.querySelectorAll('link[data-font-swap]').forEach(function(l){function s(){l.media='all'}if(l.sheet)s();else l.addEventListener('load',s)})`,
           }}
         />
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `try{if(sessionStorage.getItem('fp-updated')){sessionStorage.removeItem('fp-updated');document.documentElement.classList.add('fp-fade-in')}}catch(e){}`,
+          }}
+        />
         <script async src="https://www.googletagmanager.com/gtag/js?id=G-FSTY56BXZE" />
         <script
           dangerouslySetInnerHTML={{
@@ -187,6 +194,7 @@ function RootComponent() {
   useEffect(() => {
     startPwa();
   }, []);
+  useEffect(() => startSmoothScroll(), []);
   useEffect(() => {
     // supabase-js can re-emit SIGNED_IN (for example on tab refocus) for the same
     // user, so only react when the signed-in user actually changes.
@@ -211,7 +219,8 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <Outlet />
-      {PUBLIC_PATHS.includes(pathname) && <UpdatePill className="fixed bottom-4 left-4 z-50" />}
+      {CORNER_PILL_PATHS.includes(pathname) && <UpdatePill className="fixed bottom-4 left-4 z-50" />}
+      <UpdateOverlay />
       <Toaster richColors position="top-right" />
     </QueryClientProvider>
   );

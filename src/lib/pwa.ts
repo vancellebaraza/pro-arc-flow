@@ -16,6 +16,8 @@ interface PwaState {
 }
 
 const CHECK_EVERY_MS = 15 * 60 * 1000;
+/** The loading overlay stays at least this long, so it does not just flash. */
+const MIN_OVERLAY_MS = 800;
 const SERVER_STATE: PwaState = { updateReady: false, updating: false, canInstall: false, iosTip: false };
 
 let state = SERVER_STATE;
@@ -74,14 +76,25 @@ export function startPwa() {
 export function applyUpdate() {
   if (state.updating) return;
   set({ updating: true });
+  window.setTimeout(activateAndReload, MIN_OVERLAY_MS);
+}
+
+function reload() {
+  try {
+    sessionStorage.setItem("fp-updated", "1"); // read in __root.tsx to fade the new page in
+  } catch {
+    // storage blocked: the page just appears without the fade
+  }
+  window.location.reload();
+}
+
+function activateAndReload() {
   // Reload when the new worker takes over. The plugin's own reload is skipped for a version
   // found long after the page opened, so listen to the browser directly.
-  navigator.serviceWorker.addEventListener("controllerchange", () => window.location.reload(), {
-    once: true,
-  });
+  navigator.serviceWorker.addEventListener("controllerchange", reload, { once: true });
   void activate?.();
   // Last resort, for a page no worker controls.
-  window.setTimeout(() => window.location.reload(), 4000);
+  window.setTimeout(reload, 4000);
 }
 
 export async function promptInstall() {

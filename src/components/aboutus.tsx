@@ -23,6 +23,8 @@ import { useHeroParallax } from "@/lib/useHeroParallax";
 import { useReveal } from "@/lib/useReveal";
 import aboutHero from "../assets/hero1.jpeg";
 import WhatsAppButton from "./WhatsAppButton2";
+import { UpdatePill } from "@/components/UpdatePill";
+import { UpdateMenuItem } from "@/components/UpdateMenuItem";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -153,6 +155,7 @@ export default function AboutUs() {
 
     {/* Desktop Navigation */}
     <nav className="hidden items-center gap-5 text-sm md:flex lg:gap-6">
+      <UpdatePill />
       <Link
         to="/"
         className="text-muted-foreground transition hover:text-foreground"
@@ -193,6 +196,7 @@ export default function AboutUs() {
         sideOffset={8}
         className="w-52"
       >
+        <UpdateMenuItem />
         <DropdownMenuItem asChild>
           <Link to="/" className="w-full cursor-pointer">
             Home

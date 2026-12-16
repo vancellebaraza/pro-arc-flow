@@ -4,6 +4,8 @@ import { ArrowLeft, ArrowRight, Check, ChevronDown, Play, ShieldCheck, X } from 
 import { supabase } from "@/integrations/supabase/client";
 import { Logo } from "@/components/Logo";
 import { isVideoUrl } from "@/lib/media";
+import { UpdatePill } from "@/components/UpdatePill";
+import { usePwa } from "@/lib/pwa";
 
 interface GallerySet {
   id: string;
@@ -270,6 +272,7 @@ export default function GalleryShowcase() {
   }, []);
 
   const total = sets.length;
+  const { updateReady } = usePwa();
 
   return (
     <div className="public-type bg-background">
@@ -278,9 +281,12 @@ export default function GalleryShowcase() {
           <Logo className="h-10 w-auto sm:h-12" />
         </Link>
 
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-2 sm:gap-4">
+          <UpdatePill />
           {total > 0 && (
-            <span className="text-xs font-medium tabular-nums tracking-[0.2em] text-muted-foreground">
+            <span
+              className={`text-xs font-medium tabular-nums tracking-[0.2em] text-muted-foreground ${updateReady ? "hidden sm:inline" : ""}`}
+            >
               {String(current + 1).padStart(2, "0")} / {String(total).padStart(2, "0")}
             </span>
           )}

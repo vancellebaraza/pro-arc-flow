@@ -5,7 +5,9 @@ import { ArrowRight, Menu, ShieldCheck, ClipboardList, BarChart3 } from "lucide-
 import Footer from "@/components/ui/footer";
 
 import { useRef, useState } from "react";
-import { useHeroParallax } from "@/lib/useHeroParallax";
+import { useHeroDepth } from "@/lib/useHeroDepth";
+import { UpdatePill } from "@/components/UpdatePill";
+import { UpdateMenuItem } from "@/components/UpdateMenuItem";
 import { useReveal } from "@/lib/useReveal";
 import { HeroPicture, HERO_SIZES, heroSrcSet } from "@/components/HeroPicture";
 import { warmLoginHero } from "@/lib/loginHero";
@@ -59,7 +61,10 @@ function Landing() {
   const heroRef = useRef<HTMLElement>(null);
   const heroBgRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
-  useHeroParallax(heroRef, [{ ref: heroBgRef, rate: -0.12, cap: 96 }]);
+  const dimRef = useRef<HTMLDivElement>(null);
+  const copyRef = useRef<HTMLDivElement>(null);
+  const shadowRef = useRef<HTMLDivElement>(null);
+  useHeroDepth({ hero: heroRef, photo: heroBgRef, dim: dimRef, copy: copyRef, shadow: shadowRef });
   useReveal(pageRef);
 
   const [selectedService, setSelectedService] = useState<(typeof SERVICES)[number] | null>(null);
@@ -120,6 +125,7 @@ function Landing() {
 
           {/* Desktop Navigation */}
           <nav className="hidden items-center gap-6 text-sm md:flex">
+            <UpdatePill />
             <a href="#services" className="text-muted-foreground transition hover:text-foreground">
               Services
             </a>
@@ -154,6 +160,7 @@ function Landing() {
               </DropdownMenuTrigger>
 
               <DropdownMenuContent align="end" className="w-48">
+                <UpdateMenuItem />
                 <DropdownMenuItem asChild>
                   <a href="#services" className="w-full">
                     Services
@@ -194,12 +201,13 @@ function Landing() {
       <div className="relative">
       {/* one screen tall, below the 4rem header */}
       <section ref={heroRef} className="hero-stack relative flex min-h-[calc(100svh-4rem)] items-center portrait:max-lg:items-start overflow-hidden bg-background">
-        <div ref={heroBgRef} className="pointer-events-none absolute inset-0">
+        <div ref={heroBgRef} className="hero-depth-photo pointer-events-none absolute">
           <HeroPicture alt="Engineer on site" />
         </div>
         <div className="hero-scrim pointer-events-none absolute inset-0" />
+        <div ref={dimRef} className="pointer-events-none absolute inset-0 bg-black opacity-0" />
 
-        <div className="relative z-10 mx-auto w-full max-w-6xl px-6 pt-[clamp(1.25rem,6svh,5rem)] pb-[calc(clamp(1.25rem,6svh,5rem)+var(--sheet))]">
+        <div ref={copyRef} className="relative z-10 mx-auto w-full max-w-6xl px-6 pt-[clamp(1.25rem,6svh,5rem)] pb-[calc(clamp(1.25rem,6svh,5rem)+var(--sheet))]">
           <div className="grid gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-center">
             <div className="hero-rise relative">
               <p className="text-[clamp(0.7rem,0.6rem+0.4vw,0.8125rem)] font-medium uppercase tracking-[0.18em] text-muted-foreground">
@@ -237,12 +245,13 @@ function Landing() {
         </div>
       </section>
 
-      <section id="services" className="hero-sheet relative z-10 scroll-mt-16 bg-surface">
+      <section id="services" className="hero-sheet relative z-10 scroll-mt-16 bg-surface outline-none">
+        <div ref={shadowRef} className="hero-sheet-shadow" aria-hidden />
         <div className="mx-auto max-w-7xl px-6 py-[clamp(2.5rem,7svh,5rem)]">
-          <div data-reveal className="flex items-end justify-between flex-wrap gap-4">
+          <div className="flex items-end justify-between flex-wrap gap-4">
             <div>
-              <h2 className="tracking-tight">Services</h2>
-              <p className="mt-2 text-muted-foreground">
+              <h2 data-reveal data-scroll-anchor className="tracking-tight">Services</h2>
+              <p data-reveal className="mt-2 text-muted-foreground">
                 End-to-end coverage across property operations.
               </p>
             </div>
