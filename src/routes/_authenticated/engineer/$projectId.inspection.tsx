@@ -12,6 +12,17 @@ import { generateInspectionPdf, hasDuringPhotos } from "@/lib/pdf";
 import IncludeDuringToggle from "@/components/IncludeDuringToggle";
 import { INSPECTION_STAGES, inspectionStageBlockedReason } from "@/lib/inspectionStages";
 import { toast } from "sonner";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { errorMessage } from "@/lib/errorMessage";
 import { ArrowLeft, Plus, Trash2, Save, FileDown, UploadCloud, CheckCircle2 } from "lucide-react";
 import { getUserCached } from "@/lib/auth-cache";
@@ -673,15 +684,30 @@ function InspectionPage() {
           Save inspection
         </Button>
         {canComplete && (
-          <Button
-            variant="dark"
-            onClick={completeWork}
-            disabled={saving || projectOnHold}
-            title={projectOnHold ? ON_HOLD_NOTICE : undefined}
-          >
-            <CheckCircle2 className="h-4 w-4 mr-1" />
-            Complete work (final inspection)
-          </Button>
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button
+                variant="dark"
+                disabled={saving || projectOnHold}
+                title={projectOnHold ? ON_HOLD_NOTICE : undefined}
+              >
+                <CheckCircle2 className="h-4 w-4 mr-1" />
+                Complete work (final inspection)
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Complete work</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Mark this project as completed? This can&apos;t be undone.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction onClick={completeWork}>Complete</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
         )}
       </div>
     </div>
