@@ -53,6 +53,9 @@ function EngineerProjectHub() {
   }, [projectId]);
   useEffect(() => {
     load();
+    // the inspection page below announces status changes so the header stays current
+    window.addEventListener("fusionpro:project-changed", load);
+    return () => window.removeEventListener("fusionpro:project-changed", load);
   }, [load]);
 
   async function claim() {

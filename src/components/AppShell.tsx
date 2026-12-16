@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { AppRole } from "@/lib/auth";
 import { useMyRoles } from "@/lib/auth";
+import { useDisplayName } from "@/hooks/use-display-name";
 import { NotificationBell, useNotifications } from "@/components/NotificationBell";
 import type { NotifScope } from "@/lib/notifications";
 
@@ -129,8 +130,7 @@ export function AppShell({
       : "justify-start pr-4"
     : "justify-center lg:justify-start lg:pr-4";
 
-  const metadata = user?.user_metadata as { full_name?: string } | undefined;
-  const displayName = metadata?.full_name || user?.email?.split("@")[0] || "";
+  const displayName = useDisplayName(user);
   const toggleLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
 
   return (

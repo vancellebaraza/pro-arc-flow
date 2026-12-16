@@ -431,15 +431,6 @@ export function hasDuringPhotos(rows: InspectionPhotoRow[]) {
   return rows.some((r) => !!r.during);
 }
 
-interface PlacedPhoto {
-  data: string;
-  width: number;
-  height: number;
-  failed: boolean;
-  caption?: string;
-  label: string;
-}
-
 // Photo grid geometry (mm, A4 portrait): 2 per row, 14mm side margins.
 const PHOTO_MARGIN_X = 14;
 const PHOTO_GAP = 6;
@@ -456,23 +447,15 @@ async function drawPhotoEvidence(
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
   const bottom = pageH - 15;
-  const cellW = (pageW - PHOTO_MARGIN_X * 2 - PHOTO_GAP) / 2;
+  // One column per stage, so each Before sits beside its After.
+  const cellW = (pageW - PHOTO_MARGIN_X * 2 - PHOTO_GAP * (stages.length - 1)) / stages.length;
   const failedImages: string[] = [];
 
-  // Flatten rows into one photo list per stage. A row's note goes under its first shown photo.
-  const jobs: Array<{ stage: number; url: string; caption?: string; label: string }> = [];
+  const jobs: Array<{ row: number; col: number; url: string; label: string }> = [];
   rows.forEach((row, ri) => {
-    let noteUsed = !row.note;
     stages.forEach((st, si) => {
       const url = row[st.key];
-      if (!url) return;
-      jobs.push({
-        stage: si,
-        url,
-        caption: noteUsed ? undefined : row.note,
-        label: `${st.label} #${ri + 1}`,
-      });
-      noteUsed = true;
+      if (url) jobs.push({ row: ri, col: si, url, label: `${st.label} #${ri + 1}` });
     });
   });
   const loaded = await mapWithConcurrency(jobs, 6, async (j) => {
@@ -480,23 +463,36 @@ async function drawPhotoEvidence(
     if (img.error) failedImages.push(j.label);
     return { ...j, ...img };
   });
-  const perStage: PlacedPhoto[][] = stages.map(() => []);
-  for (const l of loaded) {
-    perStage[l.stage].push({
-      data: l.data,
-      width: l.width,
-      height: l.height,
-      failed: !!l.error,
-      caption: l.caption,
-      label: l.label,
-    });
-  }
+
+  // Fit each photo inside its cell (never stretched or cropped). A row's note goes
+  // under its first shown photo. Rows with no shown photo are left out.
+  const pairs = rows.flatMap((row, ri) => {
+    const cells = loaded
+      .filter((p) => p.row === ri)
+      .map((p, i) => {
+        const failed = !!p.error || !p.data;
+        let w = cellW;
+        let h = 40;
+        if (!failed && p.width > 0 && p.height > 0) {
+          const scale = Math.min(cellW / p.width, PHOTO_MAX_H / p.height);
+          w = p.width * scale;
+          h = p.height * scale;
+        }
+        doc.setFontSize(8);
+        const lines = i === 0 && row.note ? (doc.splitTextToSize(row.note, cellW) as string[]) : [];
+        const total = h + (lines.length ? lines.length * PHOTO_CAPTION_LINE + 2 : 0);
+        return { ...p, failed, w, h, lines, total };
+      });
+    if (!cells.length) return [];
+    return [{ cells, height: PHOTO_BAR_H + 2 + Math.max(...cells.map((c) => c.total)) }];
+  });
 
   let y = startY;
   doc.setFontSize(11);
   doc.setTextColor(20);
   doc.setFont("helvetica", "bold");
-  if (y + 14 > bottom) {
+  // keep the heading together with the first row
+  if (y + 4 + (pairs[0]?.height ?? 10) > bottom) {
     doc.addPage();
     y = 20;
   }
@@ -504,92 +500,57 @@ async function drawPhotoEvidence(
   doc.setFont("helvetica", "normal");
   y += 4;
 
-  const drawBar = (label: string, color: [number, number, number]) => {
-    doc.setFillColor(color[0], color[1], color[2]);
-    doc.rect(PHOTO_MARGIN_X, y, pageW - PHOTO_MARGIN_X * 2, PHOTO_BAR_H, "F");
-    doc.setFontSize(10);
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(255, 255, 255);
-    doc.text(label, PHOTO_MARGIN_X + 3, y + 5.4);
-    doc.setFont("helvetica", "normal");
+  if (!pairs.length) {
+    doc.setFontSize(9);
+    doc.setTextColor(120);
+    doc.text("No photos added", PHOTO_MARGIN_X + 2, y + 3);
     doc.setTextColor(20);
-    y += PHOTO_BAR_H + 4;
-  };
+    y += 10;
+  }
 
-  // Fit each photo inside its cell: never stretched or cropped.
-  const measure = (p: PlacedPhoto) => {
-    let w = cellW;
-    let h = 40;
-    if (!p.failed && p.width > 0 && p.height > 0) {
-      const scale = Math.min(cellW / p.width, PHOTO_MAX_H / p.height);
-      w = p.width * scale;
-      h = p.height * scale;
-    }
-    doc.setFontSize(8);
-    const lines = p.caption ? (doc.splitTextToSize(p.caption, cellW) as string[]) : [];
-    return { w, h, lines, total: h + (lines.length ? lines.length * PHOTO_CAPTION_LINE + 2 : 0) };
-  };
-
-  for (let si = 0; si < stages.length; si++) {
-    const st = stages[si];
-    const photos = perStage[si];
-    const sizes = photos.map(measure);
-    // keep the bar together with at least its first row
-    const firstRowH = Math.max(0, ...sizes.slice(0, 2).map((m) => m.total));
-    if (y + PHOTO_BAR_H + 4 + (firstRowH || 10) > bottom) {
+  for (const pair of pairs) {
+    // a row is never split across pages
+    if (y + pair.height > bottom) {
       doc.addPage();
       y = 20;
-    } else if (si > 0) {
-      y += 3;
     }
-    drawBar(st.label, st.color);
-
-    if (!photos.length) {
-      doc.setFontSize(9);
-      doc.setTextColor(120);
-      doc.text(`No ${st.label.toLowerCase()} photos`, PHOTO_MARGIN_X + 2, y + 3);
+    for (const p of pair.cells) {
+      const cellX = PHOTO_MARGIN_X + p.col * (cellW + PHOTO_GAP);
+      const top = y + PHOTO_BAR_H + 2;
+      const color = stages[p.col].color;
+      doc.setFillColor(color[0], color[1], color[2]);
+      doc.rect(cellX, y, cellW, PHOTO_BAR_H, "F");
+      doc.setFontSize(10);
+      doc.setFont("helvetica", "bold");
+      doc.setTextColor(255, 255, 255);
+      doc.text(p.label, cellX + 3, y + 5.4);
+      doc.setFont("helvetica", "normal");
       doc.setTextColor(20);
-      y += 10;
-      continue;
-    }
 
-    for (let i = 0; i < photos.length; i += 2) {
-      const rowSizes = sizes.slice(i, i + 2);
-      const rowH = Math.max(...rowSizes.map((m) => m.total));
-      if (y + rowH > bottom) {
-        doc.addPage();
-        y = 20;
-        drawBar(`${st.label} (continued)`, st.color);
+      if (p.failed) {
+        doc.setDrawColor(200);
+        doc.setFillColor(245, 245, 245);
+        doc.rect(cellX, top, cellW, p.h, "FD");
+        doc.setFontSize(8);
+        doc.setTextColor(150);
+        doc.text("Image unavailable", cellX + cellW / 2, top + p.h / 2, { align: "center" });
+        doc.setTextColor(20);
+      } else {
+        try {
+          doc.addImage(p.data, "JPEG", cellX + (cellW - p.w) / 2, top, p.w, p.h);
+        } catch (err) {
+          console.error("Failed to draw image:", err);
+          failedImages.push(`${p.label} - render error`);
+        }
       }
-      rowSizes.forEach((m, c) => {
-        const p = photos[i + c];
-        const cellX = PHOTO_MARGIN_X + c * (cellW + PHOTO_GAP);
-        const x = cellX + (cellW - m.w) / 2;
-        if (p.failed || !p.data) {
-          doc.setDrawColor(200);
-          doc.setFillColor(245, 245, 245);
-          doc.rect(cellX, y, cellW, m.h, "FD");
-          doc.setFontSize(8);
-          doc.setTextColor(150);
-          doc.text("Image unavailable", cellX + cellW / 2, y + m.h / 2, { align: "center" });
-          doc.setTextColor(20);
-        } else {
-          try {
-            doc.addImage(p.data, "JPEG", x, y, m.w, m.h);
-          } catch (err) {
-            console.error("Failed to draw image:", err);
-            failedImages.push(`${p.label} - render error`);
-          }
-        }
-        if (m.lines.length) {
-          doc.setFontSize(8);
-          doc.setTextColor(60);
-          doc.text(m.lines, cellX, y + m.h + 4);
-          doc.setTextColor(20);
-        }
-      });
-      y += rowH + 5;
+      if (p.lines.length) {
+        doc.setFontSize(8);
+        doc.setTextColor(60);
+        doc.text(p.lines, cellX, top + p.h + 4);
+        doc.setTextColor(20);
+      }
     }
+    y += pair.height + 5;
   }
 
   if (failedImages.length) {

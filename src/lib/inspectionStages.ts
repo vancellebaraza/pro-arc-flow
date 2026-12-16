@@ -12,8 +12,8 @@ export function inspectionStageBlockedReason(stage: string, projectStatus: strin
   if (stage === "during" && projectStatus !== "scheduled" && projectStatus !== "in_progress") {
     return "Schedule this project first. A During work report can only be saved once the project is scheduled.";
   }
-  if (stage === "final" && projectStatus !== "in_progress") {
-    return "Save a During work report first. A Final report can only be saved once work is in progress.";
+  if (stage === "final" && projectStatus !== "scheduled" && projectStatus !== "in_progress") {
+    return "Schedule this project first. A Final report can only be saved once the project is scheduled.";
   }
   return null;
 }

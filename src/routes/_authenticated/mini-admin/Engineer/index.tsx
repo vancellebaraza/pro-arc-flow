@@ -142,7 +142,7 @@ function EngineerHome() {
         : { data: [] as { id: string; full_name: string | null }[] };
       const clientNames = new Map((clients ?? []).map((c) => [c.id, c.full_name]));
       setProjects(rows.map((p) => ({ ...p, client_name: clientNames.get(p.client_id) ?? null })));
-      setEngineerName(profileRows?.full_name ?? "Engineer");
+      setEngineerName(profileRows?.full_name || userData.user.user_metadata?.full_name || userData.user.email?.split("@")[0] || "Engineer");
       setTodos((todoRows ?? []) as StaffTodo[]);
       setStaffRowAdded((todoRows ?? []).length > 0);
     } catch (error) {

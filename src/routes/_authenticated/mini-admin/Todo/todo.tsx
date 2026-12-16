@@ -114,7 +114,7 @@ if (todoError) {
   toast.error(todoError.message);
 }
 
-  setEngineerName(profile?.full_name ?? "Mini Admin");
+  setEngineerName(profile?.full_name || userData.user.user_metadata?.full_name || userData.user.email?.split("@")[0] || "Mini Admin");
   setTodos((todoRows ?? []) as StaffTodo[]);
   setStaffRowAdded((todoRows ?? []).length > 0);
 }, [weekStart]);

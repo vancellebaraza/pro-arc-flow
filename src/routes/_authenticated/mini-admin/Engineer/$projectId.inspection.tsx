@@ -1,6 +1,6 @@
 
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import type { Json } from "@/integrations/supabase/types";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,8 @@ import { generateInspectionPdf, hasDuringPhotos } from "@/lib/pdf";
 import IncludeDuringToggle from "@/components/IncludeDuringToggle";
 import { INSPECTION_STAGES, inspectionStageBlockedReason } from "@/lib/inspectionStages";
 import { toast } from "sonner";
-import { ArrowLeft, Plus, Trash2, Save, FileDown, UploadCloud } from "lucide-react";
+import { errorMessage } from "@/lib/errorMessage";
+import { ArrowLeft, Plus, Trash2, Save, FileDown, UploadCloud, CheckCircle2 } from "lucide-react";
 import { getUserCached } from "@/lib/auth-cache";
 import RejectedNotice from "@/components/RejectedNotice";
 import { isRejectedProject, ON_HOLD_NOTICE } from "@/lib/projectState";
@@ -62,7 +63,11 @@ function InspectionPage() {
   const includeDuring = duringPref ?? hasDuringPhotos(photos);
   const [saving, setSaving] = useState(false);
   const [inspectionId, setInspectionId] = useState<string | null>(null);
-  const [loadingSaved, setLoadingSaved] = useState(false);
+  const [loadingSaved, setLoadingSaved] = useState(true);
+  const [projectLoaded, setProjectLoaded] = useState(false);
+  // Only the newest load may fill the form; the first one may carry over another stage's report.
+  const loadSeq = useRef(0);
+  const firstLoad = useRef(true);
   const [projectStatus, setProjectStatus] = useState<string | null>(null);
   const [projectOnHold, setProjectOnHold] = useState(false);
   const [projectHoldReason, setProjectHoldReason] = useState<string | null>(null);
@@ -86,17 +91,18 @@ function InspectionPage() {
       setProjectService(p.service);
       setWorkCategory(p.service);
     }
-    await loadInspectionForStage(stage);
+    setProjectLoaded(true);
   }, [projectId]);
   useEffect(() => {
     load();
   }, [load]);
 
   useEffect(() => {
+    if (!projectLoaded) return;
     setDuringPref(null);
     loadInspectionForStage(stage);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stage, projectId]);
+  }, [stage, projectId, projectLoaded]);
 
   async function refreshProjectState() {
     const { data: p } = await supabase
@@ -131,20 +137,23 @@ function InspectionPage() {
   }
 
   async function loadInspectionForStage(stageToLoad: string) {
+    const seq = ++loadSeq.current;
     setLoadingSaved(true);
     setInspectionId(null);
     try {
-      const { data: row, error } = await supabase
+      const { data: rows, error } = await supabase
         .from("inspections")
         .select("*")
         .eq("project_id", projectId)
-        .eq("stage", stageToLoad)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
+        .order("created_at", { ascending: false });
+      if (seq !== loadSeq.current) return;
       if (error) throw error;
+      const saved = rows?.find((x) => x.stage === stageToLoad);
+      // On opening the page, start a stage with no report of its own from the latest one.
+      const row = saved ?? (firstLoad.current ? rows?.[0] : undefined);
+      firstLoad.current = false;
       if (row) {
-        setInspectionId((row as any).id);
+        setInspectionId(saved?.id ?? null);
         const r: any = row;
         const loadedChecklist = Array.isArray(r.checklist) ? r.checklist : r.checklist ?? [];
         setChecklist(
@@ -167,7 +176,7 @@ function InspectionPage() {
     } catch (e) {
       console.error("loadInspectionForStage error", e);
     } finally {
-      setLoadingSaved(false);
+      if (seq === loadSeq.current) setLoadingSaved(false);
     }
   }
 
@@ -192,7 +201,7 @@ function InspectionPage() {
         toast.success("Image uploaded");
       } catch (e) {
         console.error("pickFile upload failed", e);
-        toast.error(e instanceof Error ? e.message : "Upload failed");
+        toast.error(errorMessage(e, "Upload failed"));
       }
     };
     input.click();
@@ -214,7 +223,63 @@ function InspectionPage() {
       setPhotos((arr) => arr.map((photo, photoIndex) => (photoIndex === idx ? { ...photo, [field]: "" } : photo)));
       toast.success("Image deleted");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Unable to delete image");
+      toast.error(errorMessage(e, "Unable to delete image"));
+    }
+  }
+
+  function reportRow(engineerId: string) {
+    return {
+      project_id: projectId,
+      engineer_id: engineerId,
+      checklist: checklist.map((c) => ({ item: c.item, pass: c.pass, remark: c.remark })) as unknown as Json,
+      remarks,
+      meta: {
+        work_category: workCategory,
+        client_name: clientName,
+        inspection_date: inspectionDate,
+        inspector_name: inspectorName,
+        technician,
+      } as unknown as Json,
+      photo_evidence: photos as unknown as Json,
+      signatures: {
+        client_name: sigClient,
+        inspector_name: sigInspector,
+        technician_name: sigTechnician,
+      } as unknown as Json,
+      image_urls: photos.flatMap((p) => [p.before, p.during, p.after].filter(Boolean)),
+    };
+  }
+
+  // A scheduled project with During photos needs a 'during' report to show In Progress.
+  async function startWorkIfScheduled(engineerId: string) {
+    if (projectStatus !== "scheduled" || !hasDuringPhotos(photos)) return;
+    const { error } = await supabase.from("inspections").insert({ ...reportRow(engineerId), stage: "during" });
+    if (error) throw error;
+  }
+
+  async function completeWork() {
+    if (projectOnHold) {
+      toast.error(ON_HOLD_NOTICE);
+      return;
+    }
+    setSaving(true);
+    try {
+      const { data: u } = await getUserCached();
+      if (!u.user) throw new Error("Not signed in");
+      await startWorkIfScheduled(u.user.id);
+      const { error } = await supabase.from("inspections").insert({ ...reportRow(u.user.id), stage: "final" });
+      if (error) throw error;
+      setStage("final");
+      await refreshProjectState();
+      // The stage may already have been Final, so read the new row's id explicitly.
+      await loadInspectionForStage("final");
+      window.dispatchEvent(new Event("fusionpro:project-changed"));
+      toast.success("Project marked completed");
+    } catch (e) {
+      toast.error(errorMessage(e, "Could not complete the project"));
+      await refreshProjectState();
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -231,47 +296,19 @@ function InspectionPage() {
     try {
       const { data: u } = await getUserCached();
       if (!u.user) throw new Error("Not signed in");
-      const checklistJson = checklist.map((c) => ({
-        item: c.item,
-        pass: c.pass,
-        remark: c.remark,
-      }));
-      const meta = {
-        work_category: workCategory,
-        client_name: clientName,
-        inspection_date: inspectionDate,
-        inspector_name: inspectorName,
-        technician,
-      };
-      const signatures = {
-        client_name: sigClient,
-        inspector_name: sigInspector,
-        technician_name: sigTechnician,
-      };
+      // Saving a new During report already does this.
+      if (!(stage === "during" && !inspectionId)) await startWorkIfScheduled(u.user.id);
       let error = null;
       if (inspectionId) {
-        const res = await supabase.from("inspections").update({
-          engineer_id: u.user.id,
-          checklist: checklistJson as unknown as Json,
-          remarks,
-          meta: meta as unknown as Json,
-          photo_evidence: photos as unknown as Json,
-          signatures: signatures as unknown as Json,
-          image_urls: photos.flatMap((p) => [p.before, p.during, p.after].filter(Boolean)),
-        }).eq("id", inspectionId);
+        const { project_id: _project, ...changes } = reportRow(u.user.id);
+        const res = await supabase.from("inspections").update(changes).eq("id", inspectionId);
         error = (res as any).error;
       } else {
-        const res = await supabase.from("inspections").insert({
-          project_id: projectId,
-          engineer_id: u.user.id,
-          stage,
-          checklist: checklistJson as unknown as Json,
-          remarks,
-          meta: meta as unknown as Json,
-          photo_evidence: photos as unknown as Json,
-          signatures: signatures as unknown as Json,
-          image_urls: photos.flatMap((p) => [p.before, p.during, p.after].filter(Boolean)),
-        }).select("id").maybeSingle();
+        const res = await supabase
+          .from("inspections")
+          .insert({ ...reportRow(u.user.id), stage })
+          .select("id")
+          .maybeSingle();
         if ((res as any).error) {
           error = (res as any).error;
         } else {
@@ -290,9 +327,10 @@ function InspectionPage() {
         if (statusError) throw statusError;
       }
       await refreshProjectState();
+      window.dispatchEvent(new Event("fusionpro:project-changed"));
       toast.success("Inspection saved");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Save failed");
+      toast.error(errorMessage(e, "Save failed"));
     } finally {
       setSaving(false);
     }
@@ -326,6 +364,14 @@ function InspectionPage() {
     });
     doc.save(`Inspection-${projectTitle.replace(/\W+/g, "_")}-${Date.now()}.pdf`);
   }
+
+  // The checklist rows default to PASS, so it only counts once a report has been saved.
+  const checklistComplete =
+    savedStages.length > 0 && checklist.length > 0 && checklist.every((c) => c.pass && c.item.trim());
+  const canComplete =
+    (projectStatus === "scheduled" || projectStatus === "in_progress") &&
+    !loadingSaved &&
+    (photos.some((p) => p.after) || checklistComplete);
 
   if (isRejectedProject(projectStatus)) {
     return (
@@ -612,12 +658,23 @@ function InspectionPage() {
         </Button>
         <Button
           onClick={save}
-          disabled={saving || projectOnHold}
+          disabled={saving || loadingSaved || projectOnHold}
           title={projectOnHold ? ON_HOLD_NOTICE : undefined}
         >
           <Save className="h-4 w-4 mr-1" />
           Save inspection
         </Button>
+        {canComplete && (
+          <Button
+            variant="dark"
+            onClick={completeWork}
+            disabled={saving || projectOnHold}
+            title={projectOnHold ? ON_HOLD_NOTICE : undefined}
+          >
+            <CheckCircle2 className="h-4 w-4 mr-1" />
+            Complete work (final inspection)
+          </Button>
+        )}
       </div>
     </div>
   );

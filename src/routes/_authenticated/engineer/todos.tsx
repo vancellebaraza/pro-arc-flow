@@ -86,7 +86,7 @@ function EngineerTodos() {
         toast.error(todoError.message);
       }
 
-      setEngineerName(profileRows?.full_name ?? "Engineer");
+      setEngineerName(profileRows?.full_name || userData.user.user_metadata?.full_name || userData.user.email?.split("@")[0] || "Engineer");
       setTodos((todoRows ?? []) as StaffTodo[]);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Unable to load to-do list");
