@@ -14,18 +14,16 @@ import IncludeDuringToggle from "@/components/IncludeDuringToggle";
 import { INSPECTION_STAGES, inspectionStageBlockedReason } from "@/lib/inspectionStages";
 import { toast } from "sonner";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { errorMessage } from "@/lib/errorMessage";
-import { ArrowLeft, Plus, Trash2, Save, FileDown, UploadCloud, CheckCircle2 } from "lucide-react";
+import { ArrowLeft, Plus, Trash2, Save, FileDown, UploadCloud, CheckCircle2, Loader2 } from "lucide-react";
 import { getUserCached } from "@/lib/auth-cache";
 import RejectedNotice from "@/components/RejectedNotice";
 import { isRejectedProject, ON_HOLD_NOTICE } from "@/lib/projectState";
@@ -73,6 +71,7 @@ function InspectionPage() {
   const [duringPref, setDuringPref] = useState<boolean | null>(null);
   const includeDuring = duringPref ?? hasDuringPhotos(photos);
   const [saving, setSaving] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [inspectionId, setInspectionId] = useState<string | null>(null);
   const [loadingSaved, setLoadingSaved] = useState(true);
   const [projectLoaded, setProjectLoaded] = useState(false);
@@ -675,9 +674,10 @@ function InspectionPage() {
           <Save className="h-4 w-4 mr-1" />
           Save inspection
         </Button>
-        {canComplete && (
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
+        {/* stays mounted while the confirm step is open, since saving reloads the form */}
+        {(canComplete || confirmOpen) && (
+          <Dialog open={confirmOpen} onOpenChange={(open) => !saving && setConfirmOpen(open)}>
+            <DialogTrigger asChild>
               <Button
                 variant="dark"
                 disabled={saving || projectOnHold}
@@ -686,20 +686,32 @@ function InspectionPage() {
                 <CheckCircle2 className="h-4 w-4 mr-1" />
                 Complete work (final inspection)
               </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Complete work</AlertDialogTitle>
-                <AlertDialogDescription>
-                  Mark this project as completed? This can&apos;t be undone.
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>Cancel</AlertDialogCancel>
-                <AlertDialogAction onClick={completeWork}>Complete</AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+            </DialogTrigger>
+            {/* Cancel is the way out, so the corner close button is hidden */}
+            <DialogContent className="max-w-md [&>button]:hidden">
+              <DialogHeader>
+                <DialogTitle>Mark this project as completed?</DialogTitle>
+                <DialogDescription>
+                  This saves the final inspection and moves the project to Completed. This can&apos;t be undone.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter className="gap-2">
+                <Button variant="outline" disabled={saving} onClick={() => setConfirmOpen(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  disabled={saving}
+                  onClick={async () => {
+                    await completeWork();
+                    setConfirmOpen(false);
+                  }}
+                >
+                  {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+                  Complete project
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
         )}
       </div>
     </div>
